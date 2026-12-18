@@ -102,6 +102,9 @@ pub struct V2State {
     /// The AH child SA of a bundle this router asked for (a new one, or the renewal of the
     /// old): its nonce, its new inbound SPI, the request's message ID and whether it renews.
     ah_pending: Option<(Vec<u8>, u32, u32, bool)>,
+    /// With PFS, the key exchange of an AH child SA renewal this router asked for: the group,
+    /// this router's private value and its public one.
+    ah_dh: Option<(u16, Vec<u8>, Vec<u8>)>,
     /// With RSA signatures: the subject of the certificate the peer proved itself with.
     pub peer_cert: String,
     /// The authorities the peer's certificate request named.
@@ -290,6 +293,16 @@ fn rekey_proposal(d: &Device, e: &CryptoMapEntry, spi: u32, group: Option<u16>) 
     p
 }
 
+/// The proposal of a CREATE_CHILD_SA that renews the AH child SA of a bundle: the AH proposal
+/// with the Diffie-Hellman transform of the entry's `set pfs` group, if it has one.
+fn ah_rekey_proposal(integ: Integ, spi: u32, group: Option<u16>) -> Proposal {
+    let mut p = ah_child_proposal(integ, spi);
+    if let Some(g) = group {
+        p.transforms.push(Transform { kind: ikev2::TT_DH, id: g, key_len: None });
+    }
+    p
+}
+
 /// An AH child SA proposal (RFC 7296 §3.3.2): the integrity transform and ESN off. Also the
 /// second child SA of an AH-and-ESP bundle, which IKEv2 negotiates separately (§1.3: one
 /// protocol per Child SA).
@@ -308,6 +321,11 @@ fn ah_child_proposal(integ: Integ, spi: u32) -> Proposal {
 fn selectors(d: &Device, e: &CryptoMapEntry) -> Option<(TrafficSelector, TrafficSelector)> {
     // A protected tunnel's entry protects its GRE packets between the two tunnel ends.
     if let Some((local, peer)) = e.gre_ends {
+        if e.vti {
+            // No GRE header: whatever the tunnel carries goes under the SA.
+            let any = TrafficSelector { protocol: 0, start_port: 0, end_port: 65_535, start: Ipv4Addr::UNSPECIFIED, end: Ipv4Addr::BROADCAST };
+            return Some((any, any));
+        }
         let host = |a: Ipv4Addr| TrafficSelector { protocol: 47, start_port: 0, end_port: 65_535, start: a, end: a };
         return Some((host(local), host(peer)));
     }
@@ -532,6 +550,9 @@ pub(crate) fn v2_local_check(d: &Device, e: &CryptoMapEntry, local: Ipv4Addr) ->
     if crate::vpn::null_only(set) {
         return Err(crate::vpn::NULL_ONLY.to_string());
     }
+    if e.vti && set.transport {
+        return Err(crate::vpn::VTI_TRANSPORT.to_string());
+    }
     let name = e.ikev2_profile.as_deref().unwrap_or_default();
     let prof = d.crypto.ikev2.profile(name).ok_or_else(|| format!("IKEv2 profile {name} does not exist"))?;
     if !prof.matches(peer) {
@@ -656,7 +677,7 @@ impl Sim {
         entry: &CryptoMapEntry,
     ) -> Result<Option<(Vec<u8>, Ipv4Addr)>, String> {
         let peer = entry.peer.unwrap_or(Ipv4Addr::UNSPECIFIED);
-        let local = out.net.addr;
+        let local = entry.gre_ends.map_or(out.net.addr, |(l, _)| l);
         let now = self.now;
         let st = self.st(d.id);
         if !st.ipsec.contains_key(&peer) && st.ipsec.len() >= 256 {
@@ -1124,6 +1145,7 @@ impl Sim {
                     let tsr = inner.iter().find_map(|p| if let Payload::TsR(v) = p { v.first().copied() } else { None });
                     let ok = match (tsi, tsr, e.acl.as_deref()) {
                         // A protected tunnel: the peer's GRE packets from its end to this one.
+                        (Some(_), Some(_), _) if e.vti => true,
                         (Some(i), Some(r), _) if e.gre_ends.is_some() => e.gre_ends == Some((r.start, i.start)),
                         (Some(i), Some(r), Some(acl)) => {
                             let probe = Ipv4 { id: 0, ttl: 1, protocol: 0, src: r.start, dst: i.start, payload: Vec::new() };
@@ -1610,15 +1632,22 @@ impl Sim {
         let new_in = spi_of(&ni, local, peer);
         let id = v2.next_req;
         let mut payloads = Vec::new();
+        // The first AH child SA has no key exchange (like the first ESP one); a renewal with
+        // `set pfs` has one, as the ESP renewal has.
+        let group = entry.pfs.filter(|_| renew.is_some());
         if let Some(old) = renew {
             payloads.push(Payload::Notify { protocol: ikev2::PROTO_AH, spi: old.to_be_bytes().to_vec(), kind: ikev2::REKEY_SA, data: Vec::new() });
         }
-        payloads.extend([
-            Payload::Sa(vec![ah_child_proposal(integ, new_in)]),
-            Payload::Nonce(ni.clone()),
-            Payload::TsI(vec![tsi]),
-            Payload::TsR(vec![tsr]),
-        ]);
+        payloads.extend([Payload::Sa(vec![ah_rekey_proposal(integ, new_in, group)]), Payload::Nonce(ni.clone())]);
+        v2.ah_dh = group.map(|g| {
+            let private = dh_private(&seed, g);
+            let public = ke_public(g, &private, &seed);
+            (g, private, public)
+        });
+        if let Some((g, _, data)) = &v2.ah_dh {
+            payloads.push(Payload::Ke { group: *g, data: data.clone() });
+        }
+        payloads.extend([Payload::TsI(vec![tsi]), Payload::TsR(vec![tsr])]);
         v2.next_req = id.wrapping_add(1);
         v2.ah_pending = Some((ni, new_in, id, renew.is_some()));
         self.ike2_sa_send(t, d, local, peer, &v2, sa.initiator, ikev2::CREATE_CHILD_SA, id, false, payloads);
@@ -1650,17 +1679,21 @@ impl Sim {
     ) -> Result<(), String> {
         let sa = self.state.get(&d.id).and_then(|s| s.ipsec.get(&peer)).cloned().unwrap_or_default();
         let refuse = |kind: u16| vec![Payload::Notify { protocol: 0, spi: Vec::new(), kind, data: Vec::new() }];
-        let integ = entry_for(d, local, peer).and_then(|e| crate::vpn::entry_bundle(d, &e));
+        let entry = entry_for(d, local, peer);
+        let integ = entry.as_ref().and_then(|e| crate::vpn::entry_bundle(d, e));
         let offer = inner.iter().find_map(|p| if let Payload::Sa(v) = p { v.first().cloned() } else { None });
         let ni = inner.iter().find_map(|p| if let Payload::Nonce(n) = p { Some(n.clone()) } else { None });
         let renew = inner.iter().find_map(|p| match p {
             Payload::Notify { kind: ikev2::REKEY_SA, spi, .. } => Some(spi_u32(spi)),
             _ => None,
         });
+        // Only a renewal has a key exchange, and both ends must name the same group.
+        let my_pfs = entry.as_ref().and_then(|e| e.pfs).filter(|_| renew.is_some());
+        let offered_group = offer.as_ref().and_then(|o| o.of(ikev2::TT_DH).next()).map(|t| t.id);
         let verdict = match (integ, offer, ni) {
             (Some(i), Some(o), Some(ni)) => {
-                let mine = ah_child_proposal(i, 0);
-                if (mine.protocol, &mine.transforms) != (o.protocol, &o.transforms) {
+                let mine = ah_rekey_proposal(i, 0, offered_group);
+                if (mine.protocol, &mine.transforms) != (o.protocol, &o.transforms) || offered_group != my_pfs {
                     Err(ikev2::NO_PROPOSAL_CHOSEN)
                 } else if renew.is_some_and(|s| sa.ah.as_ref().map(|a| a.spi_out) != Some(s)) {
                     Err(ikev2::CHILD_SA_NOT_FOUND)
@@ -1678,16 +1711,39 @@ impl Sim {
                 return Ok(());
             }
         };
+        // PFS: the initiator's value must be for the group, and this router answers with its own.
+        let mut gir = Vec::new();
+        let mut ke_back = None;
+        if let Some(group) = my_pfs {
+            let ke_i = inner.iter().find_map(|p| match p {
+                Payload::Ke { group: g, data } if *g == group => Some(data.clone()),
+                _ => None,
+            });
+            let seed = [&ni[..], &local.octets()[..], b"ah-child-dh"].concat();
+            let private = dh_private(&seed, group);
+            let public = ke_public(group, &private, &seed);
+            let Some(shared) = ke_i.and_then(|k| dh_shared(group, &private, &k, &public, false)) else {
+                self.log(d.id, &format!("IKEv2 with {peer}: refused the AH child SA (INVALID_KE_PAYLOAD): no valid group {group} value"));
+                let notify =
+                    vec![Payload::Notify { protocol: 0, spi: Vec::new(), kind: ikev2::INVALID_KE_PAYLOAD, data: group.to_be_bytes().to_vec() }];
+                self.ike2_sa_send(t, d, local, peer, &v2, sa.initiator, ikev2::CREATE_CHILD_SA, id, true, notify);
+                return Ok(());
+            };
+            gir = shared;
+            ke_back = Some(Payload::Ke { group, data: public });
+        }
         let nr = filler(&[&ni[..], &local.octets()[..], b"ah-nr"].concat(), 32);
         let new_in = spi_of(&nr, local, peer);
         let suite = EspSuite { encr: netlabcraft_wire::vpn::EspEncr::Ah, integ };
         // The requester's direction first (§2.17).
-        let (k_req, k_resp) = esp_keys(&keys, Some(suite), &[], &ni, &nr);
+        let (k_req, k_resp) = esp_keys(&keys, Some(suite), &gir, &ni, &nr);
         let ts_i = inner.iter().find_map(|p| if let Payload::TsI(v) = p { Some(v.clone()) } else { None }).unwrap_or_default();
         let ts_r = inner.iter().find_map(|p| if let Payload::TsR(v) = p { Some(v.clone()) } else { None }).unwrap_or_default();
-        let mut mine = ah_child_proposal(integ, new_in);
+        let mut mine = ah_rekey_proposal(integ, new_in, my_pfs);
         mine.number = o.number;
-        let reply = vec![Payload::Sa(vec![mine]), Payload::Nonce(nr), Payload::TsI(ts_i), Payload::TsR(ts_r)];
+        let mut reply = vec![Payload::Sa(vec![mine]), Payload::Nonce(nr)];
+        reply.extend(ke_back);
+        reply.extend([Payload::TsI(ts_i), Payload::TsR(ts_r)]);
         self.ike2_sa_send(t, d, local, peer, &v2, sa.initiator, ikev2::CREATE_CHILD_SA, id, true, reply);
         self.ah_install(d, peer, integ, (new_in, spi_u32(&o.spi)), (k_resp, k_req));
         let what = if renew.is_some() { "the AH child SA has new keys" } else { "the AH child SA is up" };
@@ -1725,8 +1781,24 @@ impl Sim {
             save(self, &v2);
             return Ok(());
         };
+        // PFS: the secret of the fresh exchange goes into the keys.
+        let mut gir = Vec::new();
+        if let Some((group, private, public)) = v2.ah_dh.take() {
+            let ke_r = inner.iter().find_map(|p| match p {
+                Payload::Ke { group: g, data } if *g == group => Some(data.clone()),
+                _ => None,
+            });
+            match ke_r.and_then(|k| dh_shared(group, &private, &public, &k, true)) {
+                Some(g) => gir = g,
+                None => {
+                    self.log(d.id, &format!("IKEv2 with {peer}: the AH child SA failed: no valid group {group} value in the answer"));
+                    save(self, &v2);
+                    return Ok(());
+                }
+            }
+        }
         let suite = EspSuite { encr: netlabcraft_wire::vpn::EspEncr::Ah, integ };
-        let (k_req, k_resp) = esp_keys(&keys, Some(suite), &[], &ni, &nr);
+        let (k_req, k_resp) = esp_keys(&keys, Some(suite), &gir, &ni, &nr);
         let old_in = sa.ah.as_ref().map(|a| a.spi_in);
         self.ah_install(d, peer, integ, (new_in, spi_u32(&o.spi)), (k_req, k_resp));
         if renewed && let Some(old_in) = old_in {
@@ -1969,7 +2041,8 @@ impl Sim {
             Ok(inner) => {
                 sa.decaps = sa.decaps.saturating_add(1);
                 sa.bytes = sa.bytes.saturating_add(u64::try_from(inner.len()).unwrap_or(u64::MAX));
-                self.ip_in(t, d, ifc, &inner)
+                let tun = crate::vpn::vti_ifc(t, d, ip);
+                self.ip_in(t, d, tun.as_ref().unwrap_or(ifc), &inner)
             }
             Err(e) => {
                 sa.drops = sa.drops.saturating_add(1);

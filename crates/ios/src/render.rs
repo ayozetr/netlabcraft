@@ -3381,6 +3381,9 @@ fn vpn_config(s: &mut String, d: &Device) {
         if let Some(a) = t.destination {
             let _ = writeln!(s, " tunnel destination {a}");
         }
+        if t.ipsec_vti {
+            let _ = writeln!(s, " tunnel mode ipsec ipv4");
+        }
         if let Some(p) = &t.protection {
             let _ = writeln!(s, " tunnel protection ipsec profile {p}");
         }

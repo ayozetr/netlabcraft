@@ -553,6 +553,20 @@ pub(crate) fn protected_entry(d: &Device, local: Ipv4Addr, peer: Ipv4Addr) -> Op
         .and_then(|tun| d.crypto.profile_entry(tun, local))
 }
 
+/// The `tunnel mode ipsec ipv4` tunnel whose packets arrive in ESP or AH from `ip.src` to
+/// `ip.dst`, when there is one: what it carries enters here, not on the interface the ESP came by.
+pub(crate) fn vti_ifc(t: &Topology, d: &Device, ip: &Ipv4) -> Option<L3If> {
+    if !d.tunnels.iter().any(|tun| tun.ipsec_vti && tun.protection.is_some()) {
+        return None;
+    }
+    let phys = crate::phys_up_ifaces(t, d);
+    tunnel_ifaces(d).into_iter().find(|i| {
+        tunnel_of(i.port)
+            .and_then(|n| d.tunnels.iter().find(|x| x.number == n))
+            .is_some_and(|x| x.ipsec_vti && x.protection.is_some() && tunnel_state(t, d, x, &phys) == Ok((ip.dst, ip.src)))
+    })
+}
+
 /// Whether this router has any tunnel protected by an IPsec profile.
 pub(crate) fn has_protected_tunnel(d: &Device) -> bool {
     d.tunnels.iter().any(|tun| tun.protection.is_some())
@@ -566,6 +580,9 @@ fn local_check(d: &Device, e: &CryptoMapEntry) -> Result<(Ipv4Addr, String), Str
     let ts = d.crypto.transform_set(ts_name).ok_or_else(|| format!("transform set {ts_name} does not exist"))?;
     if null_only(ts) {
         return Err(NULL_ONLY.to_string());
+    }
+    if e.vti && ts.transport {
+        return Err(VTI_TRANSPORT.to_string());
     }
     // With RSA signatures there is no key to share: the certificates stand in for it.
     let key = match d.crypto.key_for(peer) {
@@ -831,6 +848,10 @@ pub(crate) fn no_cipher(ts: &netlabcraft_model::vpn::TransformSet) -> bool {
         && ah_integ(ts).is_none()
 }
 
+/// Why a `tunnel mode ipsec ipv4` tunnel cannot use a transform set in transport mode.
+pub(crate) const VTI_TRANSPORT: &str =
+    "`tunnel mode ipsec ipv4` protects whole packets: its transform set must be in tunnel mode, not `mode transport`";
+
 /// Why a transform set of `esp-null` alone cannot be negotiated.
 pub(crate) const NULL_ONLY: &str = "the transform set is ESP with null encryption and no integrity transform, which protects nothing (RFC 4303 §3.2 needs encryption or integrity: add esp-sha-hmac, esp-sha256-hmac or esp-md5-hmac, or a cipher)";
 
@@ -843,6 +864,11 @@ pub(crate) fn null_only(ts: &netlabcraft_model::vpn::TransformSet) -> bool {
 
 /// Whether a crypto map entry protects only the payload (`mode transport` in its transform set).
 pub(crate) fn entry_transport(d: &Device, e: &CryptoMapEntry) -> bool {
+    !e.vti && set_says_transport(d, e)
+}
+
+/// Whether the entry's transform set says `mode transport`, whatever the entry is for.
+pub(crate) fn set_says_transport(d: &Device, e: &CryptoMapEntry) -> bool {
     e.transform_set.as_deref().and_then(|n| d.crypto.transform_set(n)).is_some_and(|t| t.transport)
 }
 
@@ -987,14 +1013,24 @@ impl Sim {
         if is_tunnel(out.port) {
             return Err(format!("{}: destination {dst} is routed through a tunnel (recursive routing); dropped", tun.name()));
         }
-        let gre = Gre { protocol: ETHERTYPE_IPV4, checksum: false, payload: datagram };
-        let mut outer = Ipv4 { id: self.ip_id(), ttl: 255, protocol: PROTO_GRE, src, dst, payload: gre.encode() }.encode();
-        crate::qos::copy_ds(&gre.payload, &mut outer);
+        // `tunnel mode ipsec ipv4`: no GRE header, the packet goes in a bare IP-in-IP carrier that
+        // `crypto_out` takes apart again (the IPsec tunnel-mode packet is the inner one under ESP).
+        let (protocol, payload) = if tun.ipsec_vti {
+            if tun.protection.is_none() {
+                return Err(format!("{} is `tunnel mode ipsec ipv4` with no `tunnel protection ipsec profile`; dropped", tun.name()));
+            }
+            (netlabcraft_wire::vpn::NEXT_IPV4, datagram.clone())
+        } else {
+            (PROTO_GRE, Gre { protocol: ETHERTYPE_IPV4, checksum: false, payload: datagram.clone() }.encode())
+        };
+        let mut outer = Ipv4 { id: self.ip_id(), ttl: 255, protocol, src, dst, payload }.encode();
+        crate::qos::copy_ds(&datagram, &mut outer);
         // The outer header copies the inner packet's "don't fragment" (so `ip mtu` on the way can
         // fragment GRE carrying packets that may be fragmented).
-        netlabcraft_wire::ipfrag::set_dont_fragment(&mut outer, netlabcraft_wire::ipfrag::dont_fragment(&gre.payload));
+        netlabcraft_wire::ipfrag::set_dont_fragment(&mut outer, netlabcraft_wire::ipfrag::dont_fragment(&datagram));
         if self.state.get(&d.id).is_some_and(|s| s.debug_on(DebugKind::Packet)) {
-            self.log(d.id, &format!("IP debug: {} encapsulated in GRE {src} → {dst}, out {}", tun.name(), out.name));
+            let how = if tun.ipsec_vti { "protected by IPsec with no GRE header" } else { "encapsulated in GRE" };
+            self.log(d.id, &format!("IP debug: {} {how} {src} → {dst}, out {}", tun.name(), out.name));
         }
         self.transmit(t, d, &out, nh, outer)
     }
@@ -1025,9 +1061,11 @@ impl Sim {
         if ip.protocol == PROTO_ESP || ip.protocol == PROTO_AH || is_isakmp(&ip) {
             return Ok(None);
         }
-        // The GRE packets of a tunnel protected by an IPsec profile, else the crypto map applied
-        // to the interface the packet leaves by.
-        let protected = if ip.protocol == PROTO_GRE { protected_entry(d, ip.src, ip.dst) } else { None };
+        // The packets of a tunnel protected by an IPsec profile (its GRE packet, or the bare IP-in-IP
+        // carrier of `tunnel mode ipsec ipv4`), else the crypto map applied to the interface the
+        // packet leaves by.
+        let carrier = ip.protocol == PROTO_GRE || ip.protocol == netlabcraft_wire::vpn::NEXT_IPV4;
+        let protected = if carrier { protected_entry(d, ip.src, ip.dst).filter(|e| e.vti == (ip.protocol != PROTO_GRE)) } else { None };
         let (map, entry) = match protected {
             Some(e) => (e.map.clone(), e),
             None => {
@@ -1038,11 +1076,17 @@ impl Sim {
                 (map, entry)
             }
         };
+        // The IPsec tunnel-mode packet of a `tunnel mode ipsec ipv4` tunnel is the inner packet,
+        // not the carrier.
+        let vti_inner = if entry.vti { ip.payload.clone() } else { Vec::new() };
+        let datagram: &[u8] = if entry.vti { &vti_inner } else { datagram };
         if entry.ikev2_profile.is_some() {
             return self.crypto_out_v2(t, d, out, datagram, &entry);
         }
         let peer = entry.peer.unwrap_or(Ipv4Addr::UNSPECIFIED);
-        let local = out.net.addr;
+        // A protected tunnel's IKE and ESP packets come from the tunnel source, which need not be
+        // the address of the interface they leave by.
+        let local = entry.gre_ends.map_or(out.net.addr, |(l, _)| l);
         let now = self.now;
         let st = self.st(d.id);
         if !st.ipsec.contains_key(&peer) && st.ipsec.len() >= MAX_SAS {
@@ -1927,7 +1971,8 @@ impl Sim {
             Ok(inner) => {
                 sa.decaps = sa.decaps.saturating_add(1);
                 sa.bytes = sa.bytes.saturating_add(u64::try_from(inner.len()).unwrap_or(u64::MAX));
-                self.ip_in(t, d, ifc, &inner)
+                let tun = vti_ifc(t, d, ip);
+                self.ip_in(t, d, tun.as_ref().unwrap_or(ifc), &inner)
             }
             Err(e) => {
                 sa.drops = sa.drops.saturating_add(1);

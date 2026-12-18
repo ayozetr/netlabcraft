@@ -42,6 +42,10 @@ pub struct Tunnel {
     /// IPsec with the settings of that profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protection: Option<String>,
+    /// `tunnel mode ipsec ipv4`: the packet is protected by IPsec in tunnel mode with no GRE
+    /// header (an IPsec virtual tunnel interface).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ipsec_vti: bool,
 }
 
 impl Tunnel {
@@ -133,6 +137,10 @@ pub struct CryptoMapEntry {
     /// an access list's traffic.
     #[serde(skip)]
     pub gre_ends: Option<(Ipv4Addr, Ipv4Addr)>,
+    /// Only with `gre_ends`: the tunnel is `tunnel mode ipsec ipv4`, so the entry protects every
+    /// packet the tunnel carries (there is no GRE header) in tunnel mode.
+    #[serde(skip)]
+    pub vti: bool,
 }
 
 /// `crypto ipsec profile NAME`: the IPsec settings of a protected tunnel interface (a crypto map
@@ -551,6 +559,7 @@ impl Crypto {
             reverse_route: false,
             pfs: prof.pfs,
             gre_ends: Some((local, peer)),
+            vti: tun.ipsec_vti,
         })
     }
 

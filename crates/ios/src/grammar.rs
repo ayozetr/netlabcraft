@@ -2334,7 +2334,13 @@ pub static SPECS: &[Spec] = &[
     spec!(NoTunnelSource, Modes::TUNNEL, Modes::ROUTER, [K("no"), K("tunnel"), K("source")], "Clear the tunnel's source"),
     spec!(TunnelDestination, Modes::TUNNEL, Modes::ROUTER, [K("tunnel"), K("destination"), Arg("A.B.C.D")], "Where the tunnel ends"),
     spec!(NoTunnelDestination, Modes::TUNNEL, Modes::ROUTER, [K("no"), K("tunnel"), K("destination")], "Clear the tunnel's destination"),
-    spec!(TunnelMode, Modes::TUNNEL, Modes::ROUTER, [K("tunnel"), K("mode"), Rest("gre ip")], "Encapsulation: GRE over IPv4 (the default)"),
+    spec!(
+        TunnelMode,
+        Modes::TUNNEL,
+        Modes::ROUTER,
+        [K("tunnel"), K("mode"), Rest("{gre ip|ipsec ipv4}")],
+        "Encapsulation: GRE over IPv4 (the default) or IPsec over IPv4 with no GRE header"
+    ),
     spec!(IsakmpPolicy, Modes::CONFIG, Modes::ROUTER, [K("crypto"), K("isakmp"), K("policy"), Arg("<1-10000>")], "Define an IKE phase-1 policy"),
     spec!(NoIsakmpPolicy, Modes::CONFIG, Modes::ROUTER, [K("no"), K("crypto"), K("isakmp"), K("policy"), Arg("<1-10000>")], "Delete an IKE policy"),
     spec!(IsakmpEncryption, Modes::ISAKMP, Modes::ROUTER, [K("encryption"), Rest("{des|3des|aes [128|192|256]}")], "Cipher the policy proposes"),
