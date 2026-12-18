@@ -461,6 +461,28 @@ fn ah_esp_bundles_renew_both_halves() {
     }
 }
 
+#[test]
+fn an_ikev2_ah_child_sa_is_renewed_with_a_key_exchange_when_pfs_is_set() {
+    let (mut lab, r1, _isp, r2, a) = two_sites();
+    for (r, site) in [(r1, SITE1), (r2, SITE2)] {
+        lab.run(r, &v2_config(site.0, site.1, "aes-cbc-256", "sha256", "14", "ah-sha-hmac esp-aes esp-sha-hmac"));
+        lab.run(r, "conf t\ncrypto map VPN 10 ipsec-isakmp\nset security-association lifetime seconds 120\nset pfs group14\nend");
+    }
+    assert!(ping_settled(&mut lab, a, "192.168.2.10").contains("4 answered"));
+    lab.sim.clear_trace();
+    let ping = ping_after(&mut lab, a, 110);
+    assert!(ping.contains("4 answered"), "{ping}");
+    for r in [r1, r2] {
+        let log = lab.run(r, "show logging");
+        assert!(log.contains("the old AH child SA (inbound SPI 0x") && !log.contains("INVALID_KE_PAYLOAD"), "{log}");
+        let sa = lab.run(r, "show crypto ipsec sa");
+        assert!(sa.contains("keys renewed 1 time"), "{sa}");
+    }
+    // The AH renewal is a CREATE_CHILD_SA of its own after the ESP one: two requests in all.
+    let renewals = lab.sim.trace().iter().filter(|e| e.summary.contains("CREATE_CHILD_SA request")).count();
+    assert!(renewals >= 2, "{renewals}");
+}
+
 /// The cookies or SPIs `show crypto isakmp sa` / `show crypto ikev2 sa` report for the IKE SA.
 fn ike_names(shown: &str) -> String {
     let at = shown.split("cookies ").nth(1).or_else(|| shown.split("SPIs: initiator ").nth(1)).unwrap_or_default();

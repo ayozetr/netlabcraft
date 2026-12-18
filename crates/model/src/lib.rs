@@ -1962,6 +1962,7 @@ impl Device {
                 source: None,
                 destination: None,
                 protection: None,
+                ipsec_vti: false,
             });
             self.tunnels.sort_by_key(|t| t.number);
         }
