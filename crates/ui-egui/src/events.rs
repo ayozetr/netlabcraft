@@ -31,6 +31,8 @@ const FILTERS: [Protocol; 40] = [
     Protocol::Tacacs,
     Protocol::Snmp,
     Protocol::Lldp,
+    Protocol::Cdp,
+    Protocol::Vtp,
     Protocol::Ntp,
     Protocol::Syslog,
     Protocol::Tftp,
