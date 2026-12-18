@@ -331,6 +331,78 @@ fn a_nat_rule_with_a_vrf_translates_that_vrfs_traffic() {
 }
 
 #[test]
+fn a_static_nat_translation_with_a_vrf_belongs_to_that_vrf() {
+    let mut lab = Lab::new();
+    let r = lab.add(DeviceKind::Router);
+    let a = lab.add(DeviceKind::Pc);
+    let srv = lab.add(DeviceKind::Server);
+    lab.cable(a, "fa0", r, "g0/0");
+    lab.cable(srv, "g0", r, "g0/1");
+    lab.run(a, "ipconfig 192.168.1.10 255.255.255.0 192.168.1.1");
+    lab.run(srv, "ipconfig 203.0.113.10 255.255.255.0 203.0.113.1");
+    lab.run(
+        r,
+        "en\nconf t\nip vrf RED\nexit\ninterface g0/0\nip vrf forwarding RED\nip address 192.168.1.1 255.255.255.0\nip nat inside\nno shut\n\
+         interface g0/1\nip vrf forwarding RED\nip address 203.0.113.1 255.255.255.0\nip nat outside\nno shut\nexit\n\
+         ip nat inside source static 192.168.1.10 203.0.113.60",
+    );
+    // A static line of the global table does not translate the VRF's traffic.
+    assert!(lab.run(a, "ping 203.0.113.10").contains("answered"));
+    let fixed = |lab: &Lab, global: &str| {
+        lab.sim.state(r).is_some_and(|st| st.nat.iter().any(|e| e.fixed && e.inside_global.to_string() == global && e.vrf.as_deref() == Some("RED")))
+    };
+    assert!(!fixed(&lab, "203.0.113.60"));
+    // The line of the VRF does, and the router answers ARP for the global address on the VRF's outside port.
+    assert!(lab.try_run(r, "ip nat inside source static 192.168.1.10 203.0.113.50 vrf NOPE").starts_with("% VRF NOPE"));
+    assert!(lab.try_run(r, "ip nat inside source static 192.168.1.10 203.0.113.50 vrf").starts_with("% static"));
+    lab.run(r, "ip nat inside source static 192.168.1.10 203.0.113.50 vrf RED\nend");
+    assert!(lab.run(a, "ping 203.0.113.10").contains("answered"));
+    assert!(fixed(&lab, "203.0.113.50"));
+    let table = lab.run(r, "show ip nat translations");
+    assert!(table.contains("203.0.113.50") && table.contains("203.0.113.60"), "{table}");
+    let run = lab.run(r, "show running-config");
+    assert!(run.contains("ip nat inside source static 192.168.1.10 203.0.113.50 vrf RED\n"), "{run}");
+    assert!(run.contains("ip nat inside source static 192.168.1.10 203.0.113.60\n"), "{run}");
+    assert!(lab.run(r, "show ip nat statistics").contains("2 static"));
+    // The line goes with `no`, and the VRF's table of translations is left as it was.
+    lab.run(r, "conf t\nno ip nat inside source static 192.168.1.10 203.0.113.50 vrf RED\nend");
+    assert!(lab.t.device(r).unwrap().nat.vrf_statics.is_empty());
+    assert_eq!(lab.t.device(r).unwrap().nat.statics.len(), 1);
+}
+
+#[test]
+fn two_pools_of_different_vrfs_may_hand_out_the_same_addresses() {
+    let mut lab = Lab::new();
+    let r = lab.add(DeviceKind::Router);
+    let pc1 = lab.add(DeviceKind::Pc);
+    let pc2 = lab.add(DeviceKind::Pc);
+    lab.cable(pc1, "fa0", r, "g0/0");
+    lab.cable(pc2, "fa0", r, "g0/1");
+    lab.run(
+        r,
+        "en\nconf t\nip vrf RED\nexit\nip vrf BLUE\nexit\n\
+         interface g0/0\nip vrf forwarding RED\nip address 192.168.1.1 255.255.255.0\nno shut\nexit\n\
+         interface g0/1\nip vrf forwarding BLUE\nip address 192.168.1.1 255.255.255.0\nno shut\nexit\n\
+         ip dhcp excluded-address 192.168.1.1 192.168.1.9\n\
+         ip dhcp pool PR\nnetwork 192.168.1.0 255.255.255.0\ndefault-router 192.168.1.1\nvrf RED\nexit\n\
+         ip dhcp pool PB\nnetwork 192.168.1.0 255.255.255.0\ndefault-router 192.168.1.1\nvrf BLUE\nend",
+    );
+    let first = lab.run(pc1, "ipconfig /renew");
+    let second = lab.run(pc2, "ipconfig /renew");
+    assert!(first.contains("192.168.1.10/24"), "{first}");
+    assert!(second.contains("192.168.1.10/24"), "the other VRF has its own leases: {second}");
+    let bindings = lab.run(r, "show ip dhcp binding");
+    assert!(bindings.contains("PR (VRF RED)") && bindings.contains("PB (VRF BLUE)") && bindings.contains("2 bindings"), "{bindings}");
+    assert_eq!(bindings.matches("192.168.1.10").count(), 2, "{bindings}");
+    let stats = lab.run(r, "show ip dhcp server statistics");
+    assert!(stats.contains("Leased addresses   2"), "{stats}");
+    // A client that asks again keeps its address, and clearing the bindings empties both tables.
+    assert!(lab.run(pc1, "ipconfig /renew").contains("192.168.1.10/24"));
+    lab.run(r, "clear ip dhcp binding *");
+    assert!(lab.run(r, "show ip dhcp binding").contains("0 bindings"));
+}
+
+#[test]
 fn policy_based_routing_steers_the_traffic_of_a_vrf_interface() {
     let mut lab = Lab::new();
     let pc = lab.add(DeviceKind::Pc);

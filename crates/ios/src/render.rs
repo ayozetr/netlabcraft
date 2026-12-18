@@ -532,6 +532,9 @@ pub fn running_config(d: &Device) -> String {
     for (l, g) in &d.nat.statics {
         let _ = writeln!(s, "ip nat inside source static {l} {g}");
     }
+    for v in &d.nat.vrf_statics {
+        let _ = writeln!(s, "ip nat inside source static {} {} vrf {}", v.local, v.global, v.vrf);
+    }
     let to = &d.nat.timeouts;
     for (word, v) in [("timeout", to.all), ("udp-timeout", to.udp), ("icmp-timeout", to.icmp), ("tcp-timeout", to.tcp)] {
         if let Some(v) = v {
@@ -1313,9 +1316,10 @@ pub fn dhcp_bindings(sim: &Sim, d: &Device) -> String {
     let mut s = format!("{:<17} {:<19} {:<14} {}\n", "Address", "Client MAC", "Pool", "Since (s)");
     let mut n = 0;
     if let Some(st) = sim.state(d.id) {
-        for (ip, l) in &st.leases {
+        for (vrf, ip, l) in st.all_leases() {
             n += 1;
-            let _ = writeln!(s, "{:<17} {:<19} {:<14} {}", ip.to_string(), l.mac.to_string(), l.pool, l.since_us / 1_000_000);
+            let pool = vrf.map_or_else(|| l.pool.clone(), |v| format!("{} (VRF {v})", l.pool));
+            let _ = writeln!(s, "{:<17} {:<19} {:<14} {}", ip.to_string(), l.mac.to_string(), pool, l.since_us / 1_000_000);
         }
     }
     let _ = write!(s, "{n} binding{}", if n == 1 { "" } else { "s" });
@@ -1339,7 +1343,7 @@ pub fn dhcp_conflicts(sim: &Sim, d: &Device) -> String {
 /// `show ip dhcp server statistics`.
 pub fn dhcp_stats(sim: &Sim, d: &Device) -> String {
     let st = sim.state(d.id).map(|st| st.dhcp_srv.clone()).unwrap_or_default();
-    let leases = sim.state(d.id).map_or(0, |st| st.leases.len());
+    let leases = sim.state(d.id).map_or(0, |st| st.all_leases().len());
     let mut s = format!("Pools              {}\nLeased addresses   {leases}\nConflicts          {}\n", d.dhcp_pools.len(), st.conflicts.len());
     s.push_str("\nReceived\n");
     for k in ["DISCOVER", "REQUEST", "RELEASE"] {
@@ -1364,7 +1368,7 @@ pub fn dhcp_pools(sim: &Sim, d: &Device, only: Option<&str>) -> Result<String, S
     }
     let mut s = String::new();
     for p in d.dhcp_pools.iter().filter(|p| only.is_none_or(|n| p.name == n)) {
-        let leased = sim.state(d.id).map_or(0, |st| st.leases.values().filter(|l| l.pool == p.name).count());
+        let leased = sim.state(d.id).map_or(0, |st| st.all_leases().iter().filter(|(_, _, l)| l.pool == p.name).count());
         let _ = writeln!(s, "Pool {}", p.name);
         let _ = writeln!(s, "  Network          {}", p.network.map_or("not set (the pool hands out nothing)".to_string(), |n| n.to_string()));
         let _ = writeln!(s, "  Default router   {}", p.default_router.map_or("-".to_string(), |r| r.to_string()));
@@ -2008,7 +2012,8 @@ pub fn nat_translations(sim: &Sim, d: &Device, verbose: bool) -> String {
     let now = sim.now_us();
     let ago = |t: u64| format!("{} s ago", now.saturating_sub(t) / 1_000_000);
     let mut rows: Vec<String> = Vec::new();
-    for (l, g) in &d.nat.statics {
+    let scoped = d.nat.vrf_statics.iter().map(|v| (v.local, v.global));
+    for (l, g) in d.nat.statics.iter().copied().chain(scoped) {
         let mut row = format!("{:<6} {:<22} {:<22} {}", "---", g.to_string(), l.to_string(), "---");
         if verbose {
             row.push_str("\n    static entry from the configuration, never ages out");
@@ -3345,6 +3350,9 @@ fn vpn_config(s: &mut String, d: &Device) {
         if let Some(g) = e.pfs {
             let _ = writeln!(s, " set pfs group{g}");
         }
+        if e.reverse_route && !e.template {
+            let _ = writeln!(s, " reverse-route");
+        }
         let _ = writeln!(s, "!");
     }
     for t in &d.tunnels {
@@ -3777,6 +3785,9 @@ pub fn crypto_maps(d: &Device) -> String {
         let _ = writeln!(s, "  Transform set: {ts}");
         let _ = writeln!(s, "  Protects traffic matching: {}", e.acl.as_deref().unwrap_or("nothing (no `match address`)"));
         let _ = writeln!(s, "  PFS: {}", e.pfs.map_or("off".to_string(), |g| format!("group{g}")));
+        if e.reverse_route {
+            let _ = writeln!(s, "  Reverse route injection: on (a route to the protected network through the peer while the association is up)");
+        }
         let on: Vec<&str> = c.applied.iter().filter(|(_, m)| **m == e.map).map(|(i, _)| i.as_str()).collect();
         let _ = writeln!(s, "  Applied to: {}", if on.is_empty() { "no interface".to_string() } else { on.join(", ") });
     }

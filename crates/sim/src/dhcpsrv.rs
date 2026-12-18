@@ -65,17 +65,37 @@ impl Sim {
 
     /// Notes the pool addresses below `picked` that another device already uses: the server
     /// passed over them.
-    pub(crate) fn dhcp_note_conflicts(&mut self, t: &Topology, d: &Device, net: netlabcraft_core::Ipv4Net, picked: Ipv4Addr, mac: MacAddr) {
-        let mine: Vec<Ipv4Addr> = crate::l3_ifaces(d).iter().map(|i| i.net.addr).collect();
+    pub(crate) fn dhcp_note_conflicts(
+        &mut self,
+        t: &Topology,
+        d: &Device,
+        net: netlabcraft_core::Ipv4Net,
+        picked: Ipv4Addr,
+        mac: MacAddr,
+        vrf: Option<&str>,
+    ) {
+        // The router's own addresses in the pool's table (a VRF's interfaces are not in the global one).
+        let mine: Vec<Ipv4Addr> = crate::l3_ifaces_all(d).iter().filter(|i| i.vrf.as_deref() == vrf).map(|i| i.net.addr).collect();
         let excluded = |ip: Ipv4Addr| d.dhcp_excluded.iter().any(|(a, b)| (u32::from(*a)..=u32::from(*b)).contains(&u32::from(ip)));
-        let leases: Vec<Ipv4Addr> = self.state.get(&d.id).map(|s| s.leases.keys().copied().collect()).unwrap_or_default();
+        let leases: Vec<Ipv4Addr> =
+            self.state.get(&d.id).map(|s| s.leases_in(vrf).map(|l| l.keys().copied().collect()).unwrap_or_default()).unwrap_or_default();
+        // An address held by a client this server leased it to in another VRF is not in use here.
+        let elsewhere: Vec<Ipv4Addr> =
+            self.state.get(&d.id).map(|s| s.leased_elsewhere(vrf).into_iter().map(|(a, _)| a).collect()).unwrap_or_default();
         let used: Vec<Ipv4Addr> = t
             .devices
             .iter()
             .flat_map(|x| {
                 x.ports.iter().filter(|p| p.mac != mac).filter_map(|p| p.ip.map(|n| n.addr)).chain(x.svis.iter().filter_map(|s| s.ip.map(|n| n.addr)))
             })
-            .filter(|ip| net.contains(*ip) && u32::from(*ip) < u32::from(picked) && !mine.contains(ip) && !excluded(*ip) && !leases.contains(ip))
+            .filter(|ip| {
+                net.contains(*ip)
+                    && u32::from(*ip) < u32::from(picked)
+                    && !mine.contains(ip)
+                    && !excluded(*ip)
+                    && !leases.contains(ip)
+                    && !elsewhere.contains(ip)
+            })
             .collect();
         let now = self.now;
         let st = &mut self.st(d.id).dhcp_srv;
@@ -109,6 +129,13 @@ impl Sim {
 
     /// Forgets one lease (`clear ip dhcp binding A.B.C.D`); whether there was one.
     pub fn clear_lease(&mut self, d: DeviceId, ip: Ipv4Addr) -> bool {
-        self.state.get_mut(&d).is_some_and(|st| st.leases.remove(&ip).is_some())
+        self.state.get_mut(&d).is_some_and(|st| {
+            let global = st.leases.remove(&ip).is_some();
+            let mut scoped = false;
+            for table in st.vrf_leases.values_mut() {
+                scoped |= table.remove(&ip).is_some();
+            }
+            global || scoped
+        })
     }
 }

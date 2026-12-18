@@ -28,7 +28,7 @@
 
 use std::net::Ipv4Addr;
 
-use netlabcraft_core::DeviceId;
+use netlabcraft_core::{DeviceId, Ipv4Net};
 use netlabcraft_model::acl::AclAddr;
 use netlabcraft_model::vpn::TransformSet;
 use netlabcraft_model::{Device, DeviceKind, Topology};
@@ -36,7 +36,7 @@ use netlabcraft_wire::sha256::{hmac_sha256, sha256};
 use netlabcraft_wire::vpn::{EspEncr, EspSuite, NEXT_IPV4};
 use netlabcraft_wire::{Ipv4, Udp};
 
-use crate::{DevState, L3If, Sim, SimError};
+use crate::{DevState, L3If, RouteEntry, Sim, SimError};
 
 /// The UDP port a concentrator listens on (the port Cisco's IPsec over UDP uses).
 pub const RA_PORT: u16 = 10_000;
@@ -253,6 +253,56 @@ fn tunnels(d: &Device, sa: &RaSa, dst: Ipv4Addr) -> bool {
 struct Decision {
     session: RaSa,
     reply: Vec<u8>,
+}
+
+/// A static route a `reverse-route` injects: to `net` through the peer `via`.
+fn reverse_row(net: Ipv4Net, via: Ipv4Addr) -> RouteEntry {
+    RouteEntry { code: 'S', net, via: Some(via), iface: None, distance: 1, metric: 0, tag: 0 }
+}
+
+impl Sim {
+    /// The routes `reverse-route` gives a router while its sessions are up: for each remote-access
+    /// client of a dynamic map entry with `reverse-route`, a host route to the client's address;
+    /// for each established site-to-site association of a crypto map entry with `reverse-route`,
+    /// a route to the networks its access list protects at the far end. Each goes through the
+    /// peer's outer address. They come from the sessions, so they go when a session ends
+    /// (`clear crypto sa`, a client's disconnect) or an association is lost.
+    pub(crate) fn reverse_routes(&self, d: &Device) -> Vec<RouteEntry> {
+        let mut out: Vec<RouteEntry> = Vec::new();
+        if d.kind != DeviceKind::Router {
+            return out;
+        }
+        let Some(st) = self.state.get(&d.id) else { return out };
+        let crypto = &d.crypto;
+        for sa in st.ra_sessions.values() {
+            let Some(map) = crypto.applied.iter().find(|(n, _)| crate::vpn::same_name(n, &sa.iface)).map(|(_, m)| m.clone()) else { continue };
+            let Some(dynamic) = crypto.map(&map).find_map(|e| e.dynamic_ref.clone()) else { continue };
+            if !crypto.map(&dynamic).any(|e| e.template && e.reverse_route) {
+                continue;
+            }
+            let net = Ipv4Net::new(sa.assigned, 32);
+            if !out.iter().any(|r| r.net == net) {
+                out.push(reverse_row(net, sa.peer));
+            }
+        }
+        for sa in st.ipsec.values().filter(|s| s.phase == crate::vpn::IkePhase::Established) {
+            let Some(entry) = crypto.maps.iter().find(|e| e.map == sa.map && e.seq == sa.seq && !e.template && e.reverse_route) else { continue };
+            let Some(acl) = entry.acl.as_deref().and_then(|name| d.acls.iter().find(|a| a.name == name)) else { continue };
+            for line in acl.entries.iter().filter(|l| l.permit) {
+                let w = u32::from(line.dst.wildcard);
+                // Only a wildcard that is a plain mask (a network) names a network; `any` is no route.
+                if w == u32::MAX || w & w.wrapping_add(1) != 0 {
+                    continue;
+                }
+                let Ok(prefix) = u8::try_from(32 - w.count_ones()) else { continue };
+                let net = Ipv4Net::new(line.dst.addr, prefix).network();
+                if !out.iter().any(|r| r.net == net) {
+                    out.push(reverse_row(net, sa.peer));
+                }
+            }
+        }
+        out
+    }
 }
 
 impl Sim {

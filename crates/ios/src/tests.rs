@@ -67,6 +67,7 @@ mod pki;
 mod policy;
 mod protocols_summary;
 mod redistribute;
+mod reverse_route;
 mod route_summary;
 mod route_tags;
 mod routing;
@@ -631,12 +632,14 @@ fn a_remote_access_server_is_configured_by_typing_shows_and_replays() {
         "{maps}"
     );
     assert!(lab.run(r1, "show ip local pool").contains("VPNPOOL"));
-    // A map and a dynamic map never share a name; reverse-route is for dynamic maps; pools are bounded.
+    // A map and a dynamic map never share a name; reverse-route is not for a map entry that uses a dynamic map; pools are bounded.
     lab.run(r1, "conf t");
     assert!(lab.try_run(r1, "crypto map DM 20 ipsec-isakmp").contains("already"));
     assert!(lab.try_run(r1, "crypto dynamic-map CM 20").contains("already"));
     lab.run(r1, "crypto map PLAIN 10 ipsec-isakmp");
-    assert!(lab.try_run(r1, "reverse-route").contains("dynamic map"));
+    // On a map entry with a peer it is for site-to-site; a map entry that hands clients a dynamic map has none.
+    assert!(!lab.try_run(r1, "reverse-route").contains('%'));
+    assert!(lab.t.device(r1).unwrap().crypto.maps.iter().any(|e| e.map == "PLAIN" && e.reverse_route));
     assert!(lab.try_run(r1, "ip local pool BIG 10.0.0.0 10.255.255.255").contains("at most"));
     assert!(lab.try_run(r1, "ip local pool BACK 10.0.0.9 10.0.0.1").contains("below"));
     // The deletes.
