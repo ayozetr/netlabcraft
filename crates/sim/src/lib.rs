@@ -3949,7 +3949,7 @@ impl Sim {
             return self.gre_out(t, d, out, datagram);
         }
         // Protected by a crypto map on this interface: sent to the IPsec peer as ESP.
-        if !d.crypto.applied.is_empty()
+        if (!d.crypto.applied.is_empty() || vpn::has_protected_tunnel(d))
             && let Some((mut esp, peer)) = self.crypto_out(t, d, out, &datagram)?
         {
             let (o2, nh2) = self.route(t, d, peer).ok_or_else(|| format!("no route to IPsec peer {peer}"))?;
@@ -4563,7 +4563,12 @@ impl Sim {
             return Ok(a);
         }
         let d = t.device(dev).ok_or(SimError::NoDevice(dev))?;
-        let server = d.dns.ok_or_else(|| SimError::NoSource(format!("{name}: this host has no DNS server configured")))?;
+        // A connected VPN Client takes the name server the concentrator pushed.
+        let server = self
+            .ra_client(dev)
+            .and_then(|sa| sa.dns)
+            .or(d.dns)
+            .ok_or_else(|| SimError::NoSource(format!("{name}: this host has no DNS server configured")))?;
         let src = self.source_for(t, d, server)?;
         for _ in 0..2 {
             let port = self.next_port();
