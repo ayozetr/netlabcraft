@@ -131,7 +131,10 @@ impl Sim {
     pub fn clear_lease(&mut self, d: DeviceId, ip: Ipv4Addr) -> bool {
         self.state.get_mut(&d).is_some_and(|st| {
             let global = st.leases.remove(&ip).is_some();
-            let scoped = st.vrf_leases.values_mut().fold(false, |any, t| t.remove(&ip).is_some() || any);
+            let mut scoped = false;
+            for table in st.vrf_leases.values_mut() {
+                scoped |= table.remove(&ip).is_some();
+            }
             global || scoped
         })
     }
