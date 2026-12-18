@@ -304,8 +304,10 @@ fn hostile_frames_are_dropped_not_fatal() {
         }
     }
     sim.settle(&t);
-    // (Spanning-tree BPDUs from the switch are taken in quietly; everything else was garbage.)
-    assert!(sim.trace().iter().all(|e| e.dropped.is_some() || e.to.device == s || e.protocol == netlabcraft_wire::Protocol::Stp));
+    // (Spanning-tree BPDUs and CDP advertisements are taken in quietly; everything else was garbage.)
+    assert!(sim.trace().iter().all(|e| {
+        e.dropped.is_some() || e.to.device == s || matches!(e.protocol, netlabcraft_wire::Protocol::Stp | netlabcraft_wire::Protocol::Cdp)
+    }));
 }
 
 #[test]

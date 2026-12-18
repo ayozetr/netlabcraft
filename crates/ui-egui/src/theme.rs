@@ -218,6 +218,8 @@ pub fn protocol_color(p: Protocol) -> Color32 {
         Protocol::Rip => Color32::from_rgb(0x7a, 0x5c, 0xa8),
         Protocol::Eigrp => Color32::from_rgb(0xb8, 0x3a, 0x3a),
         Protocol::Lldp => Color32::from_rgb(0x4f, 0x7d, 0x7a),
+        Protocol::Cdp => Color32::from_rgb(0x3f, 0x7a, 0x9c),
+        Protocol::Vtp => Color32::from_rgb(0x7a, 0x8f, 0x3f),
         Protocol::Lacp => Color32::from_rgb(0x8c, 0x6a, 0x3f),
         Protocol::Radius => Color32::from_rgb(0xa8, 0x4f, 0x6b),
         Protocol::Ftp => Color32::from_rgb(0x2f, 0x7a, 0x55),

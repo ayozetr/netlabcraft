@@ -1,6 +1,7 @@
 //! VTP: switches in one domain share their VLAN database over trunks.
 //!
-//! Like spanning tree, the outcome is computed at once instead of by timed advertisements:
+//! Like spanning tree, the outcome is computed at once instead of by timed advertisements (the
+//! advertisements themselves are sent too, as real frames: see `Sim::send_vtp`):
 //! within each group of switches that hear each other (same domain and password, joined by up
 //! trunks, possibly through transparent switches that pass advertisements on), the database
 //! with the highest revision is copied to every server and client with a lower one. That
@@ -19,8 +20,13 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use netlabcraft_core::{DeviceId, VlanId, VlanSet};
 use netlabcraft_model::{Device, DeviceKind, End, Topology, VTP_MAX_VLAN, VtpMode};
+use netlabcraft_wire::Frame;
+use netlabcraft_wire::vtp::{self as wire, Subset, Summary, VLANS_PER_SUBSET, VlanEntry};
 
-use crate::port_up;
+use crate::{Sim, port_up};
+
+/// Seconds between the periodic summary advertisements of a server or client.
+pub const SUMMARY_EVERY_SECS: u64 = 300;
 
 /// Switch neighbours over up trunk links.
 fn trunk_neighbours(t: &Topology) -> BTreeMap<DeviceId, BTreeSet<DeviceId>> {
@@ -214,4 +220,77 @@ pub fn pruned_vlans(t: &Topology, d: &Device, port: usize) -> VlanSet {
         }
     }
     set
+}
+
+/// What a switch advertises: the summary (without a follower count) and the subsets that carry its VLANs.
+/// `None` for a switch that is transparent, has no domain yet or is not a switch.
+pub fn advertisement(d: &Device) -> Option<(Summary, Vec<Subset>)> {
+    if d.kind != DeviceKind::Switch || d.vtp.mode == VtpMode::Transparent || d.vtp.domain.is_empty() {
+        return None;
+    }
+    let domain: String = d.vtp.domain.chars().take(wire::MAX_DOMAIN).collect();
+    let version = d.vtp.version.clamp(1, 2);
+    let vlans: Vec<VlanEntry> =
+        d.vlans.iter().filter(|(v, _)| v.get() <= VTP_MAX_VLAN).map(|(v, name)| VlanEntry { id: v.get(), name: name.clone() }).collect();
+    let updater = crate::l3_ifaces(d).first().map_or(std::net::Ipv4Addr::UNSPECIFIED, |i| i.net.addr);
+    let summary = Summary {
+        version,
+        followers: 0,
+        domain: domain.clone(),
+        revision: d.vtp.revision,
+        updater,
+        digest: wire::digest(&domain, d.vtp.revision, &vlans, d.vtp.password.as_deref()),
+    };
+    let subsets = vlans
+        .chunks(VLANS_PER_SUBSET)
+        .enumerate()
+        .map(|(n, chunk)| Subset {
+            version,
+            sequence: u8::try_from(n + 1).unwrap_or(u8::MAX),
+            domain: domain.clone(),
+            revision: d.vtp.revision,
+            vlans: chunk.to_vec(),
+        })
+        .collect();
+    Some((summary, subsets))
+}
+
+impl Sim {
+    /// Servers and clients advertise their database on every trunk: the summary every five minutes, and the summary with
+    /// its subsets when the database (domain, revision, VLANs or password) differs from what they last sent, which includes
+    /// the first time. A transparent switch only passes advertisements on, which the simulator computes (see `sync`).
+    pub(crate) fn send_vtp(&mut self, t: &Topology, at: u64) {
+        let periodic = (at / 1_000_000).is_multiple_of(SUMMARY_EVERY_SECS);
+        let mut frames = Vec::new();
+        for d in &t.devices {
+            let Some((mut summary, subsets)) = advertisement(d) else { continue };
+            let key = summary.encode();
+            let changed = self.vtp_sent.get(&d.id) != Some(&key);
+            if !changed && !periodic {
+                continue;
+            }
+            if changed {
+                self.vtp_sent.insert(d.id, key);
+                summary.followers = u8::try_from(subsets.len()).unwrap_or(u8::MAX);
+            }
+            let mut payloads = vec![summary.encode()];
+            if changed {
+                payloads.extend(subsets.iter().map(Subset::encode));
+            }
+            for (i, p) in d.ports.iter().enumerate() {
+                let end = End { device: d.id, port: i };
+                if !t.is_trunk(end) {
+                    continue;
+                }
+                for payload in &payloads {
+                    let ethertype = u16::try_from(payload.len()).unwrap_or(0);
+                    let f = Frame { dst: netlabcraft_wire::cdp::CDP_GROUP, src: p.mac, vlan: None, ethertype, payload: payload.clone() };
+                    frames.push((end, f.encode()));
+                }
+            }
+        }
+        for (from, f) in frames {
+            self.queue_at(t, from, f, at);
+        }
+    }
 }

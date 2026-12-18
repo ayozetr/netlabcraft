@@ -206,13 +206,17 @@ fn protocols(path: &Path) -> Vec<String> {
     seen
 }
 
-/// Protocols a lab's own traffic shows within its 40 simulated seconds, and `tshark` must recognise them. VTP and CDP are not
-/// here because the simulator puts no frames of either on the wire.
+/// Protocols a lab's own traffic shows within its 40 simulated seconds, and `tshark` must recognise them. CDP is on in every
+/// lab with a router or a switch (the first advertisement goes out a few seconds in), so it is required in two of them, and
+/// VTP in the lab whose switches share a domain. `tshark` checks the CDP checksum and reads the VTP summary and subsets; a
+/// frame it calls malformed fails the test above.
 const PASSIVE: &[(&str, &[&str])] = &[
     ("lan", &["stp"]),
-    ("vlans", &["stp", "vlan"]),
+    ("vlans", &["stp", "vlan", "cdp"]),
     ("stp", &["stp"]),
     ("etherchannel", &["lacp"]),
+    ("vtp", &["vtp", "cdp"]),
+    ("ip-phones", &["cdp"]),
     ("rip", &["rip"]),
     ("ospf", &["ospf"]),
     ("hsrp", &["hsrp"]),
