@@ -43,7 +43,7 @@ fn the_far_network_is_a_static_route_while_the_association_is_up() {
     assert!(row(&mut lab, r1, "192.168.2.0/24").is_none());
     assert!(ping_settled(&mut lab, a, "192.168.2.10").contains("4 answered"));
     let up = row(&mut lab, r1, "192.168.2.0/24").unwrap_or_default();
-    assert!(up.starts_with('S') && up.contains("[1/0] via 198.51.100.1"), "{up}");
+    assert!(up.starts_with('S') && up.contains("via 198.51.100.1 [1/0]"), "{up}");
     // The other side has no `reverse-route`, so it has no such route.
     assert!(row(&mut lab, r2, "192.168.1.0/24").is_none());
     // Ending the association takes the route away.

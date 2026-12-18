@@ -355,7 +355,7 @@ fn reverse_route_puts_the_clients_address_in_the_routing_table_while_the_session
     assert!(route_row(&mut s, "10.9.9.1/32").is_none(), "no session, no route");
     connect(&mut s, "team", "key-test", "ann", "pw-test").unwrap();
     let row = route_row(&mut s, "10.9.9.1/32").unwrap_or_default();
-    assert!(row.starts_with('S') && row.contains("[1/0] via 203.0.113.2"), "{row}");
+    assert!(row.starts_with('S') && row.contains("via 203.0.113.2 [1/0]"), "{row}");
     // The session ends on the router: the route goes with it.
     cli(&mut s, "R1", "clear crypto sa");
     assert!(route_row(&mut s, "10.9.9.1/32").is_none());
