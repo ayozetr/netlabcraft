@@ -221,3 +221,17 @@ fn a_router_can_ping_a_group() {
     n.lab.run(n.r1, "conf t\nno ip multicast-routing\nend");
     assert!(!n.lab.try_run(n.r1, "ping 239.1.1.1").contains('!'));
 }
+
+#[test]
+fn show_ip_pim_rp_is_the_short_form_and_the_query_interval_is_kept() {
+    let mut n = net("sparse-mode");
+    let short = n.lab.run(n.r2, "show ip pim rp");
+    assert_eq!(short, n.lab.run(n.r2, "show ip pim rp mapping"), "{short}");
+    assert!(short.contains("1.1.1.1"), "{short}");
+    let said = n.lab.run(n.r1, "conf t\ninterface g0/1\nip pim query-interval 10");
+    assert!(said.contains("Accepted"), "{said}");
+    let run = n.lab.run(n.r1, "end\nshow running-config");
+    assert!(run.contains(" ip pim query-interval 10"), "{run}");
+    let run = n.lab.run(n.r1, "conf t\ninterface g0/1\nno ip pim query-interval\nend\nshow running-config");
+    assert!(!run.contains("query-interval"), "{run}");
+}

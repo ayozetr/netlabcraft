@@ -2910,7 +2910,9 @@ fn dispatch_line(t: &mut Topology, sim: &mut Sim, dev: DeviceId, cli: &mut Cli, 
         | Id::ShowAaa
         | Id::ShowAaaAuthorization
         | Id::ShowAaaAccounting => aaa::command(&mut c, spec.id, &args),
-        Id::ShowDot1x | Id::ShowDot1xAll | Id::ShowDot1xInterface | Id::Dot1xReauth => dot1x::command(&mut c, spec.id, &args),
+        Id::ShowDot1x | Id::ShowDot1xAll | Id::ShowDot1xInterface | Id::Dot1xReauth | Id::ShowAuthSessions | Id::ShowAuthSessionsInterface => {
+            dot1x::command(&mut c, spec.id, &args)
+        }
         Id::IgmpSnooping
         | Id::NoIgmpSnooping
         | Id::IgmpSnoopingVlan

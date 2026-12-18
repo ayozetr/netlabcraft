@@ -15,6 +15,9 @@
 //! authorize vlan N`). A VLAN given this way is not the port's configured access VLAN, and
 //! lasts as long as the state does (a link change or `dot1x re-authenticate` starts over).
 //!
+//! With `authentication open` on a port, traffic passes before the login ends (the login still
+//! runs and the guest and auth-fail VLANs still apply to the port's state).
+//!
 //! The wireless side of 802.1X lives in [`crate::wlan`]; the frames are the same
 //! ([`netlabcraft_wire::wlan::Eapol`]), here carried in Ethernet frames to the PAE group address.
 
@@ -177,6 +180,12 @@ pub fn auth_fail_vlan(d: &Device, port: usize) -> Option<VlanId> {
     vlan_setting(d, port, "authentication event fail action authorize vlan")
 }
 
+/// Whether the port lets traffic through before the host has logged in (`authentication open`).
+/// The login still runs; the port only stops being closed until it ends.
+pub fn open_access(d: &Device, port: usize) -> bool {
+    d.ports.get(port).is_some_and(|p| d.knobs.get(Scope::Iface(&p.name), "authentication open").is_some())
+}
+
 /// Seconds between the switch's identity requests on a port.
 pub fn tx_period(d: &Device, port: usize) -> u64 {
     d.ports
@@ -270,7 +279,7 @@ impl Sim {
     /// Why a frame arriving on a controlled, unauthorized port is dropped; `None` when the port
     /// is open (or not controlled).
     pub(crate) fn dot1x_ingress(&self, d: &Device, port: usize) -> Option<String> {
-        if !system_on(d) {
+        if !system_on(d) || open_access(d, port) {
             return None;
         }
         match self.dot1x_verdict(d, port) {
@@ -283,7 +292,7 @@ impl Sim {
     /// authorized (EAPOL always gets out).
     pub(crate) fn dot1x_egress_blocked(&self, t: &Topology, from: End, frame: &[u8]) -> bool {
         let Some(d) = t.device(from.device) else { return false };
-        if !system_on(d) || !matches!(self.dot1x_verdict(d, from.port), Some((_, Verdict::Unauthorized(_)))) {
+        if !system_on(d) || open_access(d, from.port) || !matches!(self.dot1x_verdict(d, from.port), Some((_, Verdict::Unauthorized(_)))) {
             return false;
         }
         !Frame::decode(frame).is_ok_and(|f| f.ethertype == ETHERTYPE_EAPOL)
