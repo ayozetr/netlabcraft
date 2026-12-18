@@ -2058,7 +2058,7 @@ pub static SPECS: &[Spec] = &[
         NatSource,
         Modes::CONFIG,
         Modes::BOTH,
-        [K("ip"), K("nat"), K("inside"), K("source"), Rest("{static A B | list ACL {interface IF | pool NAME} [vrf NAME] [overload]}")],
+        [K("ip"), K("nat"), K("inside"), K("source"), Rest("{static A B [vrf NAME] | list ACL {interface IF | pool NAME} [vrf NAME] [overload]}")],
         "Translate inside addresses"
     ),
     spec!(NoNatSource, Modes::CONFIG, Modes::BOTH, [K("no"), K("ip"), K("nat"), K("inside"), K("source"), Rest("...")], "Remove a translation rule"),
@@ -2482,7 +2482,13 @@ pub static SPECS: &[Spec] = &[
         "Delete a dynamic map (or one entry)"
     ),
     spec!(NoCryptoDynamicMap, Modes::CONFIG, Modes::ROUTER, [K("no"), K("crypto"), K("dynamic-map"), Arg("WORD")], "Delete a whole dynamic map"),
-    spec!(CryptoReverseRoute, Modes::CRYPTO_MAP, Modes::ROUTER, [K("reverse-route")], "Install routes to the clients or the protected networks while the session is up"),
+    spec!(
+        CryptoReverseRoute,
+        Modes::CRYPTO_MAP,
+        Modes::ROUTER,
+        [K("reverse-route")],
+        "Install routes to the clients or the protected networks while the session is up"
+    ),
     spec!(NoCryptoReverseRoute, Modes::CRYPTO_MAP, Modes::ROUTER, [K("no"), K("reverse-route")], "Stop installing routes for the sessions"),
     spec!(
         CryptoMapDynamic,

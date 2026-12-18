@@ -1228,6 +1228,9 @@ pub struct Nat {
     /// `ip nat inside source static <local> <global>`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub statics: Vec<(Ipv4Addr, Ipv4Addr)>,
+    /// `ip nat inside source static <local> <global> vrf NAME`: the static translations of a VRF.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vrf_statics: Vec<VrfStatic>,
     /// `ip nat inside source list …`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<NatRule>,
@@ -1239,9 +1242,25 @@ pub struct Nat {
     pub timeouts: NatTimeouts,
 }
 
+/// A static NAT translation that belongs to a VRF.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VrfStatic {
+    pub local: Ipv4Addr,
+    pub global: Ipv4Addr,
+    pub vrf: String,
+}
+
 impl Nat {
+    /// The static translations of one routing table, as (inside local, inside global): `None` is
+    /// the global table, whose lines carry no `vrf`.
+    pub fn static_pairs<'a>(&'a self, vrf: Option<&'a str>) -> impl Iterator<Item = (Ipv4Addr, Ipv4Addr)> + 'a {
+        let global = self.statics.iter().filter(move |_| vrf.is_none()).copied();
+        let scoped = self.vrf_statics.iter().filter(move |s| vrf == Some(s.vrf.as_str())).map(|s| (s.local, s.global));
+        global.chain(scoped)
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.statics.is_empty() && self.rules.is_empty() && self.pools.is_empty() && self.timeouts.is_default()
+        self.statics.is_empty() && self.vrf_statics.is_empty() && self.rules.is_empty() && self.pools.is_empty() && self.timeouts.is_default()
     }
 }
 

@@ -4490,10 +4490,31 @@ fn dispatch_line(t: &mut Topology, sim: &mut Sim, dev: DeviceId, cli: &mut Cli, 
                 Some("static") => {
                     let (Some(l), Some(g)) = (words.get(1), words.get(2)) else { return Err("% static <inside local> <inside global>".into()) };
                     let pair = (parse_ip(l).map_err(|e| format!("% {e}"))?, parse_ip(g).map_err(|e| format!("% {e}"))?);
+                    // `static A B vrf NAME`: the translation of that VRF's traffic only.
+                    let vrf = match (lower.get(3).map(String::as_str), words.get(4)) {
+                        (None, _) => None,
+                        (Some("vrf"), Some(name)) if words.len() == 5 => {
+                            if add && c.d()?.vrf(name).is_none() {
+                                return Err(format!("% VRF {name} does not exist"));
+                            }
+                            Some(name.to_string())
+                        }
+                        _ => return Err("% static <inside local> <inside global> [vrf NAME]".into()),
+                    };
                     let n = &mut c.dm()?.nat;
-                    n.statics.retain(|s| *s != pair);
-                    if add {
-                        n.statics.push(pair);
+                    match vrf {
+                        None => {
+                            n.statics.retain(|s| *s != pair);
+                            if add {
+                                n.statics.push(pair);
+                            }
+                        }
+                        Some(vrf) => {
+                            n.vrf_statics.retain(|s| !(s.vrf == vrf && s.local == pair.0 && s.global == pair.1));
+                            if add {
+                                n.vrf_statics.push(netlabcraft_model::VrfStatic { local: pair.0, global: pair.1, vrf });
+                            }
+                        }
                     }
                     Ok(String::new())
                 }

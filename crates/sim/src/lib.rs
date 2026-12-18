@@ -955,6 +955,34 @@ fn classful_net(a: Ipv4Addr) -> Ipv4Net {
 }
 
 impl DevState {
+    /// The leases of a VRF's pools, or of the global table's.
+    pub fn leases_in(&self, vrf: Option<&str>) -> Option<&BTreeMap<Ipv4Addr, Lease>> {
+        match vrf {
+            None => Some(&self.leases),
+            Some(v) => self.vrf_leases.get(v),
+        }
+    }
+
+    pub(crate) fn leases_mut(&mut self, vrf: Option<&str>) -> &mut BTreeMap<Ipv4Addr, Lease> {
+        match vrf {
+            None => &mut self.leases,
+            Some(v) => self.vrf_leases.entry(v.to_string()).or_default(),
+        }
+    }
+
+    /// Every lease, with the VRF of the pool that gave it (`None`: the global table).
+    pub fn all_leases(&self) -> Vec<(Option<&str>, Ipv4Addr, &Lease)> {
+        let global = self.leases.iter().map(|(a, l)| (None, *a, l));
+        let scoped = self.vrf_leases.iter().flat_map(|(v, t)| t.iter().map(move |(a, l)| (Some(v.as_str()), *a, l)));
+        global.chain(scoped).collect()
+    }
+
+    /// The (address, client) pairs leased by the pools of the tables other than `vrf`'s: they are
+    /// held in another VRF, so they are not in use in this one.
+    pub(crate) fn leased_elsewhere(&self, vrf: Option<&str>) -> Vec<(Ipv4Addr, MacAddr)> {
+        self.all_leases().into_iter().filter(|(v, _, _)| *v != vrf).map(|(_, a, l)| (a, l.mac)).collect()
+    }
+
     /// The ARP table of a VRF, or the global one.
     pub(crate) fn arp_mut(&mut self, vrf: Option<&str>) -> &mut BTreeMap<Ipv4Addr, ArpEntry> {
         match vrf {
@@ -1085,8 +1113,11 @@ pub struct DevState {
     vrf_arp_asked: BTreeMap<String, BTreeMap<Ipv4Addr, u64>>,
     /// Keyed by (VLAN, MAC).
     pub macs: BTreeMap<(u16, MacAddr), MacEntry>,
-    /// DHCP servers: addresses handed out.
+    /// DHCP servers: addresses handed out by the pools of the global table.
     pub leases: BTreeMap<Ipv4Addr, Lease>,
+    /// DHCP servers: the addresses the pools of each VRF handed out (two VRFs may use the same
+    /// addresses).
+    pub vrf_leases: BTreeMap<String, BTreeMap<Ipv4Addr, Lease>>,
     /// Access-list matches: (list, entry index or `usize::MAX` for the implicit deny) → count.
     /// How often each access-list line matched, by list name and the line's sequence number
     /// (`usize::MAX`: the implicit deny). Firewall rules count under their position.
@@ -2213,12 +2244,12 @@ impl Sim {
             st.nat_hits = st.nat_hits.saturating_add(1);
             return Ok(Some(out));
         }
-        let entry = if let Some((_, global)) = d.nat.statics.iter().find(|(l, _)| *l == ip.src) {
+        let entry = if let Some((_, global)) = d.nat.static_pairs(vrf.as_deref()).find(|(l, _)| *l == ip.src) {
             NatEntry {
                 protocol: ip.protocol,
                 inside_local: ip.src,
                 local_id: None,
-                inside_global: *global,
+                inside_global: global,
                 global_id: None,
                 outside: ip.dst,
                 fixed: true,
@@ -2341,7 +2372,7 @@ impl Sim {
             e.last_us = now;
             return Some(rewrite(ip, false, e.inside_local, e.local_id));
         }
-        d.nat.statics.iter().find(|(_, g)| *g == ip.dst).map(|(l, _)| rewrite(ip, false, *l, None))
+        d.nat.static_pairs(vrf.as_deref()).find(|(_, g)| *g == ip.dst).map(|(l, _)| rewrite(ip, false, l, None))
     }
 
     /// An ICMP error about a packet NAT translated on its way out: the error goes back to the
@@ -2371,11 +2402,11 @@ impl Sim {
             .find(|e| e.vrf == self.cur_vrf && e.inside_global == src && e.protocol == proto && e.global_id.is_none_or(|g| g == quoted_id))
             .cloned()
             .or_else(|| {
-                d.nat.statics.iter().find(|(_, g)| *g == src).map(|(l, g)| NatEntry {
+                d.nat.static_pairs(self.cur_vrf.as_deref()).find(|(_, g)| *g == src).map(|(l, g)| NatEntry {
                     protocol: proto,
-                    inside_local: *l,
+                    inside_local: l,
                     local_id: None,
-                    inside_global: *g,
+                    inside_global: g,
                     global_id: None,
                     outside: ip.src,
                     fixed: true,
@@ -2394,8 +2425,8 @@ impl Sim {
     }
 
     /// Whether NAT makes this router answer for an address (static or pool globals).
-    fn nat_owns(d: &Device, a: Ipv4Addr) -> bool {
-        d.nat.statics.iter().any(|(_, g)| *g == a) || d.nat.pools.iter().any(|p| (u32::from(p.start)..=u32::from(p.end)).contains(&u32::from(a)))
+    fn nat_owns(d: &Device, vrf: Option<&str>, a: Ipv4Addr) -> bool {
+        d.nat.static_pairs(vrf).any(|(_, g)| g == a) || d.nat.pools.iter().any(|p| (u32::from(p.start)..=u32::from(p.end)).contains(&u32::from(a)))
     }
 
     /// Forgets the dynamic translations whose timeout has run out.
@@ -3311,7 +3342,7 @@ impl Sim {
         };
         let for_me = a.target_ip == ifc.net.addr
             || virtual_mac.is_some()
-            || (nat_side(d, ifc) == Some(netlabcraft_model::NatSide::Outside) && Sim::nat_owns(d, a.target_ip))
+            || (nat_side(d, ifc) == Some(netlabcraft_model::NatSide::Outside) && Sim::nat_owns(d, ifc.vrf.as_deref(), a.target_ip))
             || (netlabcraft_model::firewall::is_firewall(d) && Sim::fw_owns(d, ifc, a.target_ip));
         let now = self.now;
         let st = self.st(d.id);
@@ -4051,7 +4082,9 @@ impl Sim {
         allowed: Option<&[Ipv4Addr]>,
     ) -> Option<Ipv4Addr> {
         let net = pool.network?.network();
-        let leases = self.state.get(&d.id).map(|s| &s.leases);
+        let vrf = pool.vrf.as_deref();
+        let leases = self.state.get(&d.id).and_then(|s| s.leases_in(vrf));
+        let elsewhere = self.state.get(&d.id).map(|s| s.leased_elsewhere(vrf)).unwrap_or_default();
         if let Some((ip, _)) = leases.and_then(|l| l.iter().find(|(ip, l)| l.mac == mac && net.contains(**ip))) {
             return Some(*ip);
         }
@@ -4064,6 +4097,7 @@ impl Sim {
                     .flat_map(|p| p.ip.map(|n| (n.addr, p.mac)).into_iter().chain(p.subifs.iter().filter_map(|s| s.ip.map(|n| (n.addr, p.mac)))))
                     .chain(x.svis.iter().filter_map(|s| s.ip.map(|n| (n.addr, svi_mac(x)))))
             })
+            .filter(|held| !elsewhere.contains(held))
             .collect();
         if let Some((ip, _)) =
             in_use.iter().find(|(ip, m)| *m == mac && net.contains(*ip) && leases.is_none_or(|l| l.get(ip).is_none_or(|x| x.mac == mac)))
@@ -4140,7 +4174,7 @@ impl Sim {
                     .dhcp_pick(t, d, &pool, msg.client_mac, allowed.as_deref())
                     .ok_or_else(|| format!("pool {} has no free address", pool.name))?;
                 if allowed.is_none() {
-                    self.dhcp_note_conflicts(t, d, net, reply.your_ip, msg.client_mac);
+                    self.dhcp_note_conflicts(t, d, net, reply.your_ip, msg.client_mac, pool.vrf.as_deref());
                 }
             }
             DhcpKind::Request => {
@@ -4149,10 +4183,16 @@ impl Sim {
                 }
                 let wanted = msg.requested.unwrap_or(msg.client_ip);
                 let ok = self.dhcp_pick(t, d, &pool, msg.client_mac, allowed.as_deref()).is_some_and(|p| p == wanted)
-                    || self.state.get(&d.id).is_some_and(|s| s.leases.get(&wanted).is_some_and(|l| l.mac == msg.client_mac));
+                    || self
+                        .state
+                        .get(&d.id)
+                        .and_then(|s| s.leases_in(pool.vrf.as_deref()))
+                        .is_some_and(|l| l.get(&wanted).is_some_and(|x| x.mac == msg.client_mac));
                 if ok {
                     let now = self.now;
-                    self.st(d.id).leases.insert(wanted, Lease { mac: msg.client_mac, pool: pool.name.clone(), since_us: now });
+                    self.st(d.id)
+                        .leases_mut(pool.vrf.as_deref())
+                        .insert(wanted, Lease { mac: msg.client_mac, pool: pool.name.clone(), since_us: now });
                     if self.state.get(&d.id).is_some_and(|s| s.debug_on(DebugKind::Dhcp)) {
                         self.log(d.id, &format!("DHCP debug: {wanted} given to {} from pool {}", msg.client_mac, pool.name));
                     }
@@ -4169,7 +4209,7 @@ impl Sim {
                 if self.state.get(&d.id).is_some_and(|s| s.debug_on(DebugKind::Dhcp)) {
                     self.log(d.id, &format!("DHCP debug: {mac} released its address"));
                 }
-                self.st(d.id).leases.retain(|_, l| l.mac != mac);
+                self.st(d.id).leases_mut(pool.vrf.as_deref()).retain(|_, l| l.mac != mac);
                 return Ok(());
             }
             _ => return Err("not a client message".into()),
@@ -4331,6 +4371,7 @@ impl Sim {
     pub fn clear_leases(&mut self, d: DeviceId) {
         if let Some(st) = self.state.get_mut(&d) {
             st.leases.clear();
+            st.vrf_leases.clear();
         }
     }
 

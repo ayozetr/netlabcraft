@@ -593,7 +593,7 @@ fn nat_statistics(c: &Ctx<'_>) -> String {
         c.sim.state(c.dev).map(|st| st.nat.iter().filter(|e| e.alive(d, now)).cloned().collect::<Vec<_>>()).unwrap_or_default();
     let dynamic = entries.iter().filter(|e| !e.fixed).count();
     let extended = entries.iter().filter(|e| e.local_id.is_some()).count();
-    let statics = d.nat.statics.len();
+    let statics = d.nat.statics.len() + d.nat.vrf_statics.len();
     let mut inside = Vec::new();
     let mut outside = Vec::new();
     for p in &d.ports {
