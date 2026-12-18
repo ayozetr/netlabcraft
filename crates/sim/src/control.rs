@@ -1,5 +1,5 @@
 //! Control-plane traffic on the wire: spanning-tree BPDUs, OSPF and EIGRP hellos, RIP updates, HSRP
-//! hellos, NTP polls, LLDP advertisements and LACPDUs.
+//! hellos, NTP polls, LLDP, CDP and VTP advertisements and LACPDUs.
 //!
 //! The protocols themselves are computed from the topology (`stp`, `ospf`, `rip`); these frames
 //! show what they would say, at their usual intervals, so Simulation mode and captures have them.
@@ -65,6 +65,8 @@ impl Sim {
             (1_000_000, 13),
             (crate::pim::HELLO_EVERY_US, 14),
             (crate::pim::JOIN_EVERY_US, 15),
+            (crate::cdp::CDP_EVERY_US, 16),
+            (1_000_000, 17),
         ] {
             let mut at = (from / every + 1) * every;
             while at <= deadline {
@@ -87,6 +89,8 @@ impl Sim {
                     13 => self.send_udld(t, at),
                     14 => self.send_pim_hellos(t, at),
                     15 => self.send_pim_joins(t, at),
+                    16 => self.send_cdp(t, at),
+                    17 => self.send_vtp(t, at),
                     _ => self.send_rip_updates(t, at),
                 }
                 at += every;

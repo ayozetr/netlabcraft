@@ -14,7 +14,8 @@ pub const STP_GROUP: MacAddr = MacAddr([0x01, 0x80, 0xc2, 0x00, 0x00, 0x00]);
 /// Frames to `01:80:c2:00:00:0x` stay on their link: bridges take them and never forward them
 /// (IEEE 802.1Q reserved addresses), and stations without the protocol ignore them.
 pub fn link_local(mac: MacAddr) -> bool {
-    mac.0[..5] == [0x01, 0x80, 0xc2, 0x00, 0x00] && mac.0[5] < 0x10
+    // CDP and VTP go to a group of their own, which bridges take just the same.
+    mac == crate::cdp::CDP_GROUP || (mac.0[..5] == [0x01, 0x80, 0xc2, 0x00, 0x00] && mac.0[5] < 0x10)
 }
 
 /// LLC header of a BPDU: DSAP and SSAP 0x42, UI frame.

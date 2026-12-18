@@ -1511,6 +1511,8 @@ pub struct Sim {
     /// UDLD: the last probe each switch port heard, and the ports UDLD shut.
     udld_heard: BTreeMap<(DeviceId, usize), udld::Heard>,
     udld_shut: std::collections::BTreeSet<(DeviceId, usize)>,
+    /// VTP: the summary each switch last advertised, to tell when its database changed.
+    vtp_sent: BTreeMap<DeviceId, Vec<u8>>,
 }
 
 impl Sim {
