@@ -143,6 +143,7 @@ fn new_entry(map: &str, seq: u32, template: bool, dynamic_ref: Option<String>) -
         reverse_route: false,
         pfs: None,
         gre_ends: None,
+        vti: false,
     }
 }
 
@@ -218,7 +219,16 @@ pub(super) fn command(c: &mut Ctx, id: Id, args: &[String]) -> R {
         }
         Id::TunnelMode => {
             let words: Vec<String> = arg(0).split_whitespace().map(str::to_ascii_lowercase).collect();
-            if words == ["gre", "ip"] { Ok(String::new()) } else { Err("% Only GRE over IPv4 is simulated: `tunnel mode gre ip`".into()) }
+            let vti = if words == ["gre", "ip"] {
+                false
+            } else if words == ["ipsec", "ipv4"] {
+                true
+            } else {
+                return Err("% Only GRE over IPv4 and IPsec over IPv4 are simulated: `tunnel mode gre ip` or `tunnel mode ipsec ipv4`".into());
+            };
+            let Mode::Tunnel(n) = c.cli.mode else { return Err("% Not in a tunnel interface".into()) };
+            c.dm()?.tunnel_mut(n).ok_or("% Too many tunnel interfaces")?.ipsec_vti = vti;
+            Ok(String::new())
         }
         Id::IsakmpPolicy => {
             let p: u16 = arg(0).parse().ok().filter(|p| (1..=10_000).contains(p)).ok_or("% Policy priority is 1-10000")?;

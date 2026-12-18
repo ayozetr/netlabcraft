@@ -490,7 +490,7 @@ Words may be abbreviated to any unambiguous prefix. `?` lists what can follow; T
 | `no tunnel source` |  | router | Clear the tunnel's source |
 | `tunnel destination A.B.C.D` |  | router | Where the tunnel ends |
 | `no tunnel destination` |  | router | Clear the tunnel's destination |
-| `tunnel mode gre ip` |  | router | Encapsulation: GRE over IPv4 (the default) |
+| `tunnel mode {gre ip\|ipsec ipv4}` |  | router | Encapsulation: GRE over IPv4 (the default) or IPsec over IPv4 with no GRE header |
 | `crypto isakmp policy <1-10000>` | config | router | Define an IKE phase-1 policy |
 | `no crypto isakmp policy <1-10000>` | config | router | Delete an IKE policy |
 | `encryption {des\|3des\|aes [128\|192\|256]}` |  | router | Cipher the policy proposes |
