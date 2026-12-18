@@ -45,6 +45,7 @@ const ACTIVE: &[&str] = &[
     "absolute-timeout",
     "authentication event fail action authorize vlan",
     "authentication event no-response action authorize vlan",
+    "authentication open",
     "authentication port-control",
     "cdp holdtime",
     "cdp timer",
@@ -123,7 +124,7 @@ pub(super) fn command(c: &mut Ctx, spec: &Spec, args: &[String]) -> R {
             }
             Tok::Arg(p) => {
                 let v = check(p, next.next().map_or("", String::as_str))?;
-                let single = matches!(spec.path.get(start + 1), Some(Tok::K("port-control")));
+                let single = matches!(spec.path.get(start + 1), Some(Tok::K("port-control" | "host-mode" | "violation")));
                 if (p.starts_with('{') && !single) || keyed_arg(spec, start, i) {
                     key.push(v.clone());
                 }
