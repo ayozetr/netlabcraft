@@ -1671,6 +1671,8 @@ pub enum Id {
     McTtlThreshold,
     NoMcTtlThreshold,
     ShowRpf,
+    ShowAuthSessions,
+    ShowAuthSessionsInterface,
 }
 
 use Tok::{Arg, K, Rest};
@@ -8241,6 +8243,58 @@ pub static SPECS: &[Spec] = &[
         "Seconds between the switch's identity requests"
     ),
     spec!(NoKnob, Modes::IF, Modes::SWITCH, [K("no"), K("dot1x"), K("timeout"), K("tx-period")], "Back to 30 seconds"),
+    spec!(Knob, Modes::IF, Modes::SWITCH, [K("authentication"), K("open")], "Let traffic through this port before the host has logged in"),
+    spec!(NoKnob, Modes::IF, Modes::SWITCH, [K("no"), K("authentication"), K("open")], "Closed access: nothing but EAPOL until the login"),
+    spec!(
+        Knob,
+        Modes::IF,
+        Modes::SWITCH,
+        [K("authentication"), K("host-mode"), Arg("{single-host|multi-host|multi-auth|multi-domain}")],
+        "How many hosts the port serves and how each is checked"
+    ),
+    spec!(NoKnob, Modes::IF, Modes::SWITCH, [K("no"), K("authentication"), K("host-mode")], "One host on the port again"),
+    spec!(Knob, Modes::IF, Modes::SWITCH, [K("authentication"), K("order"), Rest("{dot1x|mab} ...")], "The methods tried on this port, in order"),
+    spec!(NoKnob, Modes::IF, Modes::SWITCH, [K("no"), K("authentication"), K("order")], "The default order of methods"),
+    spec!(
+        Knob,
+        Modes::IF,
+        Modes::SWITCH,
+        [K("authentication"), K("priority"), Rest("{dot1x|mab} ...")],
+        "Which method wins when more than one has accepted the host"
+    ),
+    spec!(NoKnob, Modes::IF, Modes::SWITCH, [K("no"), K("authentication"), K("priority")], "The default priority of methods"),
+    spec!(
+        Knob,
+        Modes::IF,
+        Modes::SWITCH,
+        [K("authentication"), K("violation"), Arg("{shutdown|restrict|protect|replace}")],
+        "What the port does when a second host appears on a single-host port"
+    ),
+    spec!(NoKnob, Modes::IF, Modes::SWITCH, [K("no"), K("authentication"), K("violation")], "Shut the port down again"),
+    spec!(
+        Knob,
+        Modes::IF,
+        Modes::SWITCH,
+        [K("dot1x"), K("timeout"), K("quiet-period"), Arg("<1-65535>")],
+        "Seconds the switch waits after a failed login before it asks again"
+    ),
+    spec!(NoKnob, Modes::IF, Modes::SWITCH, [K("no"), K("dot1x"), K("timeout"), K("quiet-period")], "Back to 60 seconds"),
+    spec!(
+        Knob,
+        Modes::IF,
+        Modes::SWITCH,
+        [K("dot1x"), K("timeout"), K("supp-timeout"), Arg("<1-65535>")],
+        "Seconds the switch waits for the host to answer a request"
+    ),
+    spec!(NoKnob, Modes::IF, Modes::SWITCH, [K("no"), K("dot1x"), K("timeout"), K("supp-timeout")], "Back to 30 seconds"),
+    spec!(
+        Knob,
+        Modes::IF,
+        Modes::SWITCH,
+        [K("dot1x"), K("timeout"), K("server-timeout"), Arg("<1-65535>")],
+        "Seconds the switch waits for the RADIUS server to answer"
+    ),
+    spec!(NoKnob, Modes::IF, Modes::SWITCH, [K("no"), K("dot1x"), K("timeout"), K("server-timeout")], "Back to 30 seconds"),
     spec!(ShowDot1x, EXECS, Modes::SWITCH, [K("show"), K("dot1x")], "Whether 802.1X is on and how many ports it controls"),
     spec!(ShowDot1xAll, EXECS, Modes::SWITCH, [K("show"), K("dot1x"), K("all")], "Every port 802.1X controls and who is logged in on it"),
     spec!(ShowDot1xInterface, EXECS, Modes::SWITCH, [K("show"), K("dot1x"), K("interface"), Rest("<interface>")], "One port's 802.1X state"),
@@ -8250,6 +8304,20 @@ pub static SPECS: &[Spec] = &[
         Modes::SWITCH,
         [K("dot1x"), K("re-authenticate"), K("interface"), Rest("<interface>")],
         "Make the host on a port log in again"
+    ),
+    spec!(
+        ShowAuthSessions,
+        EXECS,
+        Modes::SWITCH,
+        [K("show"), K("authentication"), K("sessions")],
+        "One line for each port that 802.1X controls: host, method and status"
+    ),
+    spec!(
+        ShowAuthSessionsInterface,
+        EXECS,
+        Modes::SWITCH,
+        [K("show"), K("authentication"), K("sessions"), K("interface"), Rest("<interface>")],
+        "The session of one port in detail"
     ),
     spec!(
         AaaAuthzExec,
@@ -8392,6 +8460,8 @@ pub static SPECS: &[Spec] = &[
         "Priority in the designated router election of the link (higher wins)"
     ),
     spec!(NoMcDrPriority, KNOB_IF, Modes::BOTH, [K("no"), K("ip"), K("pim"), K("dr-priority")], "Priority 1 again"),
+    spec!(Knob, KNOB_IF, Modes::BOTH, [K("ip"), K("pim"), K("query-interval"), Arg("<1-65535>")], "Seconds between this interface's PIM hellos"),
+    spec!(NoKnob, KNOB_IF, Modes::BOTH, [K("no"), K("ip"), K("pim"), K("query-interval")], "Back to 30 seconds"),
     spec!(
         McJoinGroup,
         KNOB_IF,
@@ -8420,6 +8490,7 @@ pub static SPECS: &[Spec] = &[
         "Interfaces that run PIM, their mode and designated router"
     ),
     spec!(ShowPimRp, EXECS, Modes::BOTH, [K("show"), K("ip"), K("pim"), K("rp"), K("mapping")], "Which rendezvous point serves which groups"),
+    spec!(ShowPimRp, EXECS, Modes::BOTH, [K("show"), K("ip"), K("pim"), K("rp")], "Which rendezvous point serves which groups"),
     spec!(ShowRouterIgmpGroups, EXECS, Modes::BOTH, [K("show"), K("ip"), K("igmp"), K("groups")], "Groups with a member on each interface"),
     spec!(ShowRouterIgmpInterface, EXECS, Modes::BOTH, [K("show"), K("ip"), K("igmp"), K("interface")], "IGMP on each interface that runs PIM"),
     spec!(

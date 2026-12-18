@@ -155,3 +155,50 @@ fn the_commands_refuse_what_does_not_make_sense() {
     assert!(cli(&mut s, "S1", "show dot1x interface fa0/2").contains("does not control"));
     assert!(cli(&mut s, "S1", "dot1x re-authenticate interface fa0/2").contains("does not control"));
 }
+
+#[test]
+fn open_access_lets_traffic_through_before_the_login_and_the_sessions_view_follows_it() {
+    let mut s = lab(&["authentication open"]);
+    s.execute("sim.advance", json!({"seconds": 10})).unwrap();
+    // No supplicant yet, and the port is still not authorized, but traffic passes.
+    assert!(marks(&mut s).contains('!'));
+    let one = cli(&mut s, "S1", "show dot1x interface fa0/1");
+    assert!(one.contains("Open access") && one.contains("UNAUTHORIZED"), "{one}");
+    let table = cli(&mut s, "S1", "show authentication sessions");
+    assert!(table.contains("FastEthernet0/1") && table.contains("Unauthorized") && table.contains("Session count = 1"), "{table}");
+    supplicant(&mut s, "ana-test-pw");
+    s.execute("sim.advance", json!({"seconds": 10})).unwrap();
+    let table = cli(&mut s, "S1", "show authentication sessions");
+    assert!(table.contains("Authorized") && table.contains("dot1x") && table.contains("ana"), "{table}");
+    let detail = cli(&mut s, "S1", "show authentication sessions interface fa0/1");
+    assert!(detail.contains("Port control:   auto") && detail.contains("AUTHORIZED"), "{detail}");
+    assert!(cli(&mut s, "S1", "show authentication sessions interface fa0/2").contains("does not control"));
+    // Closed access again: nothing passes without a login.
+    s.execute("dot1x.supplicant", json!({"device": "PC1", "user": "ana", "password": "wrong"})).unwrap();
+    cli(&mut s, "S1", "configure terminal");
+    cli(&mut s, "S1", "interface fa0/1");
+    cli(&mut s, "S1", "no authentication open");
+    cli(&mut s, "S1", "end");
+    cli(&mut s, "S1", "dot1x re-authenticate interface fa0/1");
+    s.execute("sim.advance", json!({"seconds": 10})).unwrap();
+    assert!(!marks(&mut s).contains('!'));
+}
+
+#[test]
+fn host_mode_order_and_timers_are_kept_and_written_back() {
+    let mut s = lab(&[
+        "authentication host-mode multi-host",
+        "authentication host-mode multi-auth",
+        "authentication order mab dot1x",
+        "authentication violation restrict",
+        "dot1x timeout quiet-period 20",
+    ]);
+    let cfg = cli(&mut s, "S1", "show running-config");
+    assert!(cfg.contains("authentication host-mode multi-auth") && !cfg.contains("multi-host"), "{cfg}");
+    assert!(cfg.contains("authentication order mab dot1x") && cfg.contains("authentication violation restrict"), "{cfg}");
+    assert!(cfg.contains("dot1x timeout quiet-period 20"), "{cfg}");
+    // None of them changes the login.
+    supplicant(&mut s, "ana-test-pw");
+    s.execute("sim.advance", json!({"seconds": 10})).unwrap();
+    assert!(marks(&mut s).contains('!'));
+}

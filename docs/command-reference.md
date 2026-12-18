@@ -2381,10 +2381,28 @@ Words may be abbreviated to any unambiguous prefix. `?` lists what can follow; T
 | `no authentication event fail action authorize vlan` | interface | switch | No auth-fail VLAN |
 | `dot1x timeout tx-period <1-65535>` | interface | switch | Seconds between the switch's identity requests |
 | `no dot1x timeout tx-period` | interface | switch | Back to 30 seconds |
+| `authentication open` | interface | switch | Let traffic through this port before the host has logged in |
+| `no authentication open` | interface | switch | Closed access: nothing but EAPOL until the login |
+| `authentication host-mode {single-host\|multi-host\|multi-auth\|multi-domain}` | interface | switch | How many hosts the port serves and how each is checked |
+| `no authentication host-mode` | interface | switch | One host on the port again |
+| `authentication order {dot1x\|mab} ...` | interface | switch | The methods tried on this port, in order |
+| `no authentication order` | interface | switch | The default order of methods |
+| `authentication priority {dot1x\|mab} ...` | interface | switch | Which method wins when more than one has accepted the host |
+| `no authentication priority` | interface | switch | The default priority of methods |
+| `authentication violation {shutdown\|restrict\|protect\|replace}` | interface | switch | What the port does when a second host appears on a single-host port |
+| `no authentication violation` | interface | switch | Shut the port down again |
+| `dot1x timeout quiet-period <1-65535>` | interface | switch | Seconds the switch waits after a failed login before it asks again |
+| `no dot1x timeout quiet-period` | interface | switch | Back to 60 seconds |
+| `dot1x timeout supp-timeout <1-65535>` | interface | switch | Seconds the switch waits for the host to answer a request |
+| `no dot1x timeout supp-timeout` | interface | switch | Back to 30 seconds |
+| `dot1x timeout server-timeout <1-65535>` | interface | switch | Seconds the switch waits for the RADIUS server to answer |
+| `no dot1x timeout server-timeout` | interface | switch | Back to 30 seconds |
 | `show dot1x` | user, privileged | switch | Whether 802.1X is on and how many ports it controls |
 | `show dot1x all` | user, privileged | switch | Every port 802.1X controls and who is logged in on it |
 | `show dot1x interface <interface>` | user, privileged | switch | One port's 802.1X state |
 | `dot1x re-authenticate interface <interface>` | privileged | switch | Make the host on a port log in again |
+| `show authentication sessions` | user, privileged | switch | One line for each port that 802.1X controls: host, method and status |
+| `show authentication sessions interface <interface>` | user, privileged | switch | The session of one port in detail |
 | `aaa authorization exec default {group tacacs+\|local\|if-authenticated\|none} ...` | config | router, switch | Where a login gets its privilege level from |
 | `no aaa authorization exec default` | config | router, switch | Logins get the privilege of the user |
 | `aaa authorization commands <0-15> default {group tacacs+\|local\|if-authenticated\|none} ...` | config | router, switch | Who may run the commands of a privilege level |
@@ -2417,6 +2435,8 @@ Words may be abbreviated to any unambiguous prefix. `?` lists what can follow; T
 | `no ip pim sparse-dense-mode` | interface, subinterface | router, switch | Stop PIM on this interface |
 | `ip pim dr-priority <0-4294967294>` | interface, subinterface | router, switch | Priority in the designated router election of the link (higher wins) |
 | `no ip pim dr-priority` | interface, subinterface | router, switch | Priority 1 again |
+| `ip pim query-interval <1-65535>` | interface, subinterface | router, switch | Seconds between this interface's PIM hellos |
+| `no ip pim query-interval` | interface, subinterface | router, switch | Back to 30 seconds |
 | `ip igmp join-group A.B.C.D` | interface, subinterface | router, switch | Make this interface a member of a group: the router receives its packets and asks for them |
 | `no ip igmp join-group A.B.C.D` | interface, subinterface | router, switch | Leave the group |
 | `clear ip mroute *` | privileged | router, switch | Forget the sources and counters of the multicast table |
@@ -2427,6 +2447,7 @@ Words may be abbreviated to any unambiguous prefix. `?` lists what can follow; T
 | `show ip pim neighbor` | user, privileged | router, switch | Routers heard on the interfaces that run PIM |
 | `show ip pim interface` | user, privileged | router, switch | Interfaces that run PIM, their mode and designated router |
 | `show ip pim rp mapping` | user, privileged | router, switch | Which rendezvous point serves which groups |
+| `show ip pim rp` | user, privileged | router, switch | Which rendezvous point serves which groups |
 | `show ip igmp groups` | user, privileged | router, switch | Groups with a member on each interface |
 | `show ip igmp interface` | user, privileged | router, switch | IGMP on each interface that runs PIM |
 | `ip multicast ttl-threshold <0-255>` | interface, subinterface | router, switch | Send out of this interface only multicast packets whose TTL is above this |

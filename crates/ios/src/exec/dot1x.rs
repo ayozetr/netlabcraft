@@ -30,6 +30,9 @@ fn port_block(c: &Ctx, d: &Device, port: usize) -> Option<String> {
     let _ = writeln!(s, "  Port control:   {}", info.control.name());
     let _ = writeln!(s, "  Status:         {}", status_text(&info.verdict));
     let _ = writeln!(s, "  Login:          {}", info.phase);
+    if dot1x::open_access(d, port) {
+        let _ = writeln!(s, "  Open access:    traffic passes before the login ends");
+    }
     if !info.identity.is_empty() {
         let _ = writeln!(s, "  Identity:       {}", info.identity);
     }
@@ -49,6 +52,31 @@ fn port_block(c: &Ctx, d: &Device, port: usize) -> Option<String> {
 
 fn controlled(d: &Device) -> Vec<usize> {
     (0..d.ports.len()).filter(|p| dot1x::control(d, *p).is_some()).collect()
+}
+
+/// What the session of a port is, as one word: how it was opened, or `-` while it is shut.
+fn method_word(v: &Verdict) -> &'static str {
+    match v {
+        Verdict::Authorized(Via::Forced) => "forced",
+        Verdict::Authorized(Via::Authenticated) => "dot1x",
+        Verdict::Authorized(Via::GuestVlan(_)) => "guest-vlan",
+        Verdict::Authorized(Via::AuthFailVlan(_)) => "fail-vlan",
+        Verdict::Unauthorized(_) => "-",
+    }
+}
+
+fn sessions_table(c: &Ctx, d: &Device) -> String {
+    let ports = controlled(d);
+    let mut s = format!("{:<24} {:<16} {:<11} {:<13} Identity\n", "Interface", "Host address", "Method", "Status");
+    for port in &ports {
+        let (Some(info), Some(p)) = (c.sim.dot1x_port(d, *port), d.ports.get(*port)) else { continue };
+        let status = if matches!(info.verdict, Verdict::Authorized(_)) { "Authorized" } else { "Unauthorized" };
+        let mac = info.mac.map_or_else(|| "-".to_string(), |m| m.to_string());
+        let who = if info.identity.is_empty() { "-" } else { info.identity.as_str() };
+        let _ = writeln!(s, "{:<24} {:<16} {:<11} {:<13} {}", p.name, mac, method_word(&info.verdict), status, who);
+    }
+    let _ = write!(s, "\nSession count = {}", ports.len());
+    s
 }
 
 pub(super) fn command(c: &mut Ctx, id: Id, args: &[String]) -> R {
@@ -78,6 +106,17 @@ pub(super) fn command(c: &mut Ctx, id: Id, args: &[String]) -> R {
                 }
             }
             Ok(s.trim_end().to_string())
+        }
+        Id::ShowAuthSessions => {
+            let d = c.d()?;
+            Ok(sessions_table(c, d))
+        }
+        Id::ShowAuthSessionsInterface => {
+            let r = c.iface_ref(arg(0).trim())?;
+            let d = c.d()?;
+            port_block(c, d, r.port).ok_or_else(|| {
+                "% No session: 802.1X does not control that port (dot1x system-auth-control and authentication port-control)".to_string()
+            })
         }
         Id::ShowDot1xInterface => {
             let r = c.iface_ref(arg(0).trim())?;
