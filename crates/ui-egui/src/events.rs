@@ -9,7 +9,7 @@ use serde_json::json;
 use crate::i18n::tl;
 use crate::{PacketApp, theme};
 
-const FILTERS: [Protocol; 40] = [
+const FILTERS: [Protocol; 42] = [
     Protocol::Arp,
     Protocol::Icmp,
     Protocol::Dhcp,
@@ -31,6 +31,8 @@ const FILTERS: [Protocol; 40] = [
     Protocol::Tacacs,
     Protocol::Snmp,
     Protocol::Lldp,
+    Protocol::Cdp,
+    Protocol::Vtp,
     Protocol::Ntp,
     Protocol::Syslog,
     Protocol::Tftp,

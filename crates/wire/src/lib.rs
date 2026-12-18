@@ -17,6 +17,7 @@ pub mod aes256;
 pub mod ah;
 pub mod bgp;
 pub mod capwap;
+pub mod cdp;
 pub mod cell;
 pub mod cipher;
 pub mod control;
@@ -41,6 +42,7 @@ pub mod pim;
 pub mod ripng;
 pub mod rsa;
 pub mod vrrp;
+pub mod vtp;
 
 pub mod mgmt;
 pub mod netconf;
@@ -480,6 +482,10 @@ pub enum Protocol {
     Snmp,
     Lacp,
     Lldp,
+    /// CDP advertisements between neighbouring routers and switches.
+    Cdp,
+    /// VTP summary and subset advertisements on trunks.
+    Vtp,
     Ntp,
     Syslog,
     Tftp,
@@ -538,6 +544,8 @@ impl Protocol {
             Protocol::Tacacs => "TACACS+",
             Protocol::Snmp => "SNMP",
             Protocol::Lldp => "LLDP",
+            Protocol::Cdp => "CDP",
+            Protocol::Vtp => "VTP",
             Protocol::Ntp => "NTP",
             Protocol::Syslog => "Syslog",
             Protocol::Tftp => "TFTP",
@@ -1085,6 +1093,20 @@ fn summarize_depth(bytes: &[u8], depth: u8) -> (Protocol, String) {
             Ok(e) => (Protocol::Eapol, format!("{}{tag}", e.describe())),
             Err(e) => (Protocol::Eapol, format!("EAPOL ({e}){tag}")),
         },
+        len if len <= 1_500 && cdp::snap_pid(&f.payload) == Some(cdp::PID_CDP) => {
+            let body = f.payload.get(..usize::from(len)).unwrap_or(&f.payload);
+            match cdp::Cdp::decode(body) {
+                Ok(c) => (Protocol::Cdp, format!("{}{tag}", c.describe())),
+                Err(e) => (Protocol::Cdp, format!("CDP ({e}){tag}")),
+            }
+        }
+        len if len <= 1_500 && cdp::snap_pid(&f.payload) == Some(vtp::PID_VTP) => {
+            let body = f.payload.get(..usize::from(len)).unwrap_or(&f.payload);
+            match vtp::Vtp::decode(body) {
+                Ok(v) => (Protocol::Vtp, format!("{}{tag}", v.describe())),
+                Err(e) => (Protocol::Vtp, format!("VTP ({e}){tag}")),
+            }
+        }
         len if len <= 1_500 && f.payload.get(3..7) == Some(&[0, 0, 3, 2][..]) && mst::MstBpdu::decode(&f.payload).is_ok() => {
             let text = mst::MstBpdu::decode(&f.payload).map(|b| b.describe()).unwrap_or_default();
             (Protocol::Stp, format!("{text}{tag}"))

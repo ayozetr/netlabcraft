@@ -24,9 +24,9 @@ fn lab() -> (Lab, netlabcraft_core::DeviceId, netlabcraft_core::DeviceId, netlab
     (lab, pc, r1, r2, r3)
 }
 
-/// Frames R1 sent to `to`.
+/// Frames R1 sent to `to`, apart from CDP advertisements (every router port sends them whatever is routed).
 fn frames_to(lab: &Lab, from: netlabcraft_core::DeviceId, to: netlabcraft_core::DeviceId) -> usize {
-    lab.sim.trace().iter().filter(|e| e.from.device == from && e.to.device == to).count()
+    lab.sim.trace().iter().filter(|e| e.from.device == from && e.to.device == to && e.protocol != netlabcraft_wire::Protocol::Cdp).count()
 }
 
 #[test]
