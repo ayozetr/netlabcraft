@@ -3345,6 +3345,9 @@ fn vpn_config(s: &mut String, d: &Device) {
         if let Some(g) = e.pfs {
             let _ = writeln!(s, " set pfs group{g}");
         }
+        if e.reverse_route && !e.template {
+            let _ = writeln!(s, " reverse-route");
+        }
         let _ = writeln!(s, "!");
     }
     for t in &d.tunnels {
@@ -3774,6 +3777,9 @@ pub fn crypto_maps(d: &Device) -> String {
         let _ = writeln!(s, "  Transform set: {ts}");
         let _ = writeln!(s, "  Protects traffic matching: {}", e.acl.as_deref().unwrap_or("nothing (no `match address`)"));
         let _ = writeln!(s, "  PFS: {}", e.pfs.map_or("off".to_string(), |g| format!("group{g}")));
+        if e.reverse_route {
+            let _ = writeln!(s, "  Reverse route injection: on (a route to the protected network through the peer while the association is up)");
+        }
         let on: Vec<&str> = c.applied.iter().filter(|(_, m)| **m == e.map).map(|(i, _)| i.as_str()).collect();
         let _ = writeln!(s, "  Applied to: {}", if on.is_empty() { "no interface".to_string() } else { on.join(", ") });
     }

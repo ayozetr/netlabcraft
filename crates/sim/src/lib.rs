@@ -2546,7 +2546,18 @@ impl Sim {
         let o = self.ospf_routes(t, d);
         let r = self.rip_routes(t, d);
         let b = self.bgp_routes(t, d);
-        route_with(t, d, dst, flow_hash(src, dst), &e, &o, &r, &b)
+        let flow = flow_hash(src, dst);
+        let found = route_with(t, d, dst, flow, &e, &o, &r, &b);
+        // A route `reverse-route` injected for a session that is up leads through the peer, unless
+        // another route is at least as specific.
+        let rev = self.reverse_routes(d);
+        let Some(best) = rev.iter().filter(|x| x.net.contains(dst)).max_by_key(|x| x.net.prefix) else { return found };
+        let base = routing_table_with(t, d, &e, &o, &r, &b);
+        if base.iter().any(|x| x.net.contains(dst) && x.net.prefix >= best.net.prefix) {
+            return found;
+        }
+        let via = best.via?;
+        route_with(t, d, via, flow_hash(src, via), &e, &o, &r, &b)
     }
 
     /// The routing table as the simulation has it now (EIGRP neighbours within their hold time
@@ -2556,7 +2567,18 @@ impl Sim {
         let o = self.ospf_routes(t, d);
         let r = self.rip_routes(t, d);
         let b = self.bgp_routes(t, d);
-        routing_table_with(t, d, &e, &o, &r, &b)
+        let mut table = routing_table_with(t, d, &e, &o, &r, &b);
+        // The routes `reverse-route` injects while sessions are up.
+        let rev = self.reverse_routes(d);
+        if !rev.is_empty() {
+            for row in rev {
+                if !table.iter().any(|x| x.net == row.net && x.distance <= row.distance) {
+                    table.push(row);
+                }
+            }
+            table.sort_by_key(|x| (x.net.addr, x.net.prefix, x.code));
+        }
+        table
     }
 
     /// EIGRP's routes for a device (cached per topology and hold timers).

@@ -538,8 +538,8 @@ Words may be abbreviated to any unambiguous prefix. `?` lists what can follow; T
 | `crypto dynamic-map WORD <1-65535>` | config | router | Define or edit a dynamic map entry |
 | `no crypto dynamic-map WORD [<1-65535>]` | config | router | Delete a dynamic map (or one entry) |
 | `no crypto dynamic-map WORD` | config | router | Delete a whole dynamic map |
-| `reverse-route` |  | router | Note routes to the clients' addresses |
-| `no reverse-route` |  | router | Stop noting routes to the clients |
+| `reverse-route` |  | router | Install routes to the clients or the protected networks while the session is up |
+| `no reverse-route` |  | router | Stop installing routes for the sessions |
 | `crypto map WORD <1-65535> ipsec-isakmp dynamic WORD` | config | router | Let remote-access clients use a dynamic map |
 | `crypto map WORD client authentication list WORD` | config | router | The AAA list that checks a client's user name |
 | `crypto map WORD isakmp authorization list WORD` | config | router | The AAA list that hands a group's settings out |

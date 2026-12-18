@@ -391,8 +391,8 @@ pub(super) fn command(c: &mut Ctx, id: Id, args: &[String]) -> R {
         Id::CryptoReverseRoute | Id::NoCryptoReverseRoute => {
             let on = id == Id::CryptoReverseRoute;
             let e = map_entry(c)?;
-            if !e.template {
-                return Err("% reverse-route belongs in a dynamic map (`crypto dynamic-map NAME SEQ`)".into());
+            if e.dynamic_ref.is_some() {
+                return Err("% reverse-route belongs in a dynamic map (`crypto dynamic-map NAME SEQ`) or a map entry with a peer".into());
             }
             e.reverse_route = on;
             Ok(String::new())

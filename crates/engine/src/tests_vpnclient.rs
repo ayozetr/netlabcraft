@@ -342,3 +342,32 @@ fn show_crypto_session_lists_the_clients_and_empties_with_them() {
     s.execute("vpnclient.disconnect", json!({"device": "PC1"})).unwrap();
     assert_eq!(cli(&mut s, "R1", "show crypto session"), "No VPN sessions");
 }
+
+/// The row of `show ip route` for a network, if there is one.
+fn route_row(s: &mut Session, net: &str) -> Option<String> {
+    cli(s, "R1", "enable");
+    cli(s, "R1", "show ip route").lines().find(|l| l.contains(net)).map(str::to_string)
+}
+
+#[test]
+fn reverse_route_puts_the_clients_address_in_the_routing_table_while_the_session_is_up() {
+    let mut s = lab(&[]);
+    assert!(route_row(&mut s, "10.9.9.1/32").is_none(), "no session, no route");
+    connect(&mut s, "team", "key-test", "ann", "pw-test").unwrap();
+    let row = route_row(&mut s, "10.9.9.1/32").unwrap_or_default();
+    assert!(row.starts_with('S') && row.contains("[1/0] via 203.0.113.2"), "{row}");
+    // The session ends on the router: the route goes with it.
+    cli(&mut s, "R1", "clear crypto sa");
+    assert!(route_row(&mut s, "10.9.9.1/32").is_none());
+    // A server whose dynamic map has no `reverse-route` injects nothing.
+    let mut s = lab(&[]);
+    configure(&mut s, "R1", &["crypto dynamic-map DM 10", "no reverse-route", "exit"]);
+    connect(&mut s, "team", "key-test", "ann", "pw-test").unwrap();
+    assert!(route_row(&mut s, "10.9.9.1/32").is_none());
+    // A client that disconnects takes its route away.
+    let mut s = lab(&[]);
+    connect(&mut s, "team", "key-test", "ann", "pw-test").unwrap();
+    assert!(route_row(&mut s, "10.9.9.1/32").is_some());
+    s.execute("vpnclient.disconnect", json!({"device": "PC1"})).unwrap();
+    assert!(route_row(&mut s, "10.9.9.1/32").is_none());
+}
