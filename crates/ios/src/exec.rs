@@ -129,7 +129,7 @@ pub enum Mode {
     IpsecProfile(String),
     /// `R1(conf-isa-prof)#`: the ISAKMP profile's name.
     IsakmpProfile(String),
-    /// `R1(keyring)#`: the keyring's name.
+    /// `R1(config-keyring)#`: the keyring's name.
     Keyring(String),
     /// `R1(config-isakmp-group)#`: the remote-access client group's name.
     ClientGroup(String),

@@ -742,4 +742,25 @@ mod tests {
         assert_eq!(c.key_for(Ipv4Addr::new(1, 1, 1, 1)), Some("one"));
         assert_eq!(c.key_for(Ipv4Addr::new(2, 2, 2, 2)), Some("any"));
     }
+
+    #[test]
+    fn a_keyring_gives_the_longest_mask_and_a_profile_matches_by_mask() {
+        let ip = |a, b, c, d| Ipv4Addr::new(a, b, c, d);
+        let mut c = Crypto::default();
+        c.keys.push((ip(10, 0, 0, 9), "global".into()));
+        let mut ring = Keyring::new("KR");
+        ring.keys.push((ip(10, 0, 0, 0), ip(255, 255, 255, 0), "net".into()));
+        ring.keys.push((ip(10, 0, 0, 9), ip(255, 255, 255, 255), "host".into()));
+        assert_eq!(ring.key_for(ip(10, 0, 0, 9)), Some("host"));
+        assert_eq!(ring.key_for(ip(10, 0, 0, 8)), Some("net"));
+        assert_eq!(ring.key_for(ip(10, 0, 1, 9)), None);
+        c.keyrings.push(ring);
+        let mut prof = IsakmpProfile::new("P");
+        prof.remote.push((ip(10, 0, 0, 0), ip(255, 255, 255, 0)));
+        assert!(prof.matches(ip(10, 0, 0, 77)));
+        assert!(!prof.matches(ip(10, 0, 1, 77)));
+        assert!(!IsakmpProfile::new("empty").matches(ip(10, 0, 0, 1)));
+        // An entry with no profile uses the global keys, as before.
+        assert_eq!(c.entry_key(None, ip(10, 0, 0, 9)), Ok(Some("global")));
+    }
 }
