@@ -109,8 +109,12 @@ impl Sim {
     }
 
     /// Where a datagram to `dst` leaves a device in a VRF: the interface (marked with the VRF)
-    /// and the next hop to ask for.
-    pub(crate) fn vrf_route(&mut self, d: &Device, vrf: &str, src: Ipv4Addr, dst: Ipv4Addr) -> Option<(L3If, Ipv4Addr)> {
+    /// and the next hop to ask for. A route imported from a VPN that is more specific than the
+    /// VRF's own routes leads out of the global interface towards the exporting router.
+    pub(crate) fn vrf_route(&mut self, t: &Topology, d: &Device, vrf: &str, src: Ipv4Addr, dst: Ipv4Addr) -> Option<(L3If, Ipv4Addr)> {
+        if let Some(found) = self.vpn_route(t, d, vrf, src, dst) {
+            return Some(found);
+        }
         let VrfSim { sim, topo } = self.vrf_subs.get_mut(vrf)?;
         let vd = topo.device(d.id)?;
         let (mut out, nh) = sim.route_flow(topo, vd, src, dst)?;
@@ -118,14 +122,17 @@ impl Sim {
         Some((out, nh))
     }
 
-    /// A VRF's routing table, as `show ip route vrf NAME` lists it; `None` when the device has
-    /// no such VRF.
+    /// A VRF's routing table, as `show ip route vrf NAME` lists it, with the routes imported from
+    /// a VPN (`B`); `None` when the device has no such VRF.
     pub fn vrf_routing_table(&mut self, t: &Topology, d: &Device, vrf: &str) -> Option<Vec<RouteEntry>> {
-        d.vrf(vrf)?;
-        self.vrf_sync(t);
-        let VrfSim { sim, topo } = self.vrf_subs.get_mut(vrf)?;
-        let vd = topo.device(d.id)?;
-        Some(sim.routing_table(topo, vd))
+        let mut table = self.vrf_local_table(t, d, vrf)?;
+        for r in self.vpn_imports(t, d, vrf) {
+            if !table.iter().any(|x| x.net == r.net) {
+                table.push(RouteEntry { code: 'B', net: r.net, via: Some(r.next_hop), iface: None, distance: 200, metric: r.metric, tag: 0 });
+            }
+        }
+        table.sort_by_key(|x| (x.net.addr, x.net.prefix, x.code));
+        Some(table)
     }
 
     /// The VRF's own simulation and lab, for the commands that show what its protocols know.

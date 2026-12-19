@@ -41,6 +41,7 @@ pub mod knobs;
 pub mod l2sec;
 pub mod mgmt;
 pub mod models;
+pub mod mpls;
 pub mod mst;
 pub mod netflow;
 pub mod pbr;
@@ -1000,6 +1001,9 @@ pub struct Device {
     /// Routers: VRFs (`ip vrf NAME`), each with its interfaces, static routes, OSPF and BGP.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vrfs: Vec<vrf::Vrf>,
+    /// Routers: MPLS label distribution (`mpls ip` on interfaces, `mpls ldp router-id`).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub mpls: mpls::Mpls,
     /// The saved configuration (`copy running-config startup-config`), as command lines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub startup: Option<String>,
@@ -2347,6 +2351,7 @@ impl Device {
             usb: if model.id == usb::STICK_MODEL { usb::Stick::fresh() } else { usb::Stick::default() },
             mst: mst::Mst::default(),
             vrfs: Vec::new(),
+            mpls: mpls::Mpls::default(),
             startup: None,
             dhcp_pools: Vec::new(),
             dhcp_excluded: Vec::new(),

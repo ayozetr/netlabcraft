@@ -328,6 +328,13 @@ pub struct Neighbor {
     /// unless `no bgp default ipv4-unicast` is set.
     #[serde(default)]
     pub activated: bool,
+    /// `neighbor … activate` under `address-family vpnv4`: the neighbour exchanges VPN-IPv4 routes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vpnv4: bool,
+    /// `neighbor … send-community extended|both` under `address-family vpnv4` (the route targets
+    /// travel in extended communities, so a VPN session needs it).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vpnv4_extended: bool,
     /// Settings that are kept and shown but not simulated (`version 4`, `maximum-prefix N`,
     /// `allowas-in`, ...), by the words that name them, with the line as written.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -478,6 +485,8 @@ impl Neighbor {
             distribute_in: None,
             distribute_out: None,
             activated: false,
+            vpnv4: false,
+            vpnv4_extended: false,
             options: BTreeMap::new(),
             peer_group: None,
         }

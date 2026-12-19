@@ -1679,6 +1679,18 @@ pub enum Id {
     ShowRpf,
     ShowAuthSessions,
     ShowAuthSessionsInterface,
+    // MPLS and layer-3 VPNs.
+    MplsIp,
+    NoMplsIp,
+    MplsLdpRouterId,
+    NoMplsLdpRouterId,
+    BgpAddressFamilyVpnv4,
+    ShowIpBgpVpnv4All,
+    ShowIpBgpVpnv4Vrf,
+    ShowMplsInterfaces,
+    ShowMplsLdpNeighbor,
+    ShowMplsLdpBindings,
+    ShowMplsForwarding,
     McRpAddressOverride,
     McBsrCandidate,
     NoMcBsrCandidate,
@@ -5225,7 +5237,7 @@ pub static SPECS: &[Spec] = &[
         Modes::BGP,
         Modes::BOTH,
         [K("address-family"), Rest("<other address family>")],
-        "Only IPv4 and IPv6 unicast are simulated"
+        "Only IPv4 and IPv6 unicast and VPNv4 are simulated"
     ),
     spec!(
         ShowBgpIpv6Summary,
@@ -6518,7 +6530,7 @@ pub static SPECS: &[Spec] = &[
         Modes::VRF,
         Modes::BOTH,
         [K("route-target"), Arg("{import|export|both}"), Arg("ASN:NN|A.B.C.D:NN")],
-        "A route target this VRF imports or exports (kept and shown; VRF-lite does not move routes with it)"
+        "A route target this VRF imports or exports: with `address-family vpnv4` it moves routes between the VRFs of provider edge routers"
     ),
     spec!(
         NoVrfRouteTarget,
@@ -8648,6 +8660,73 @@ pub static SPECS: &[Spec] = &[
         [K("show"), K("ip"), K("rpf"), Arg("A.B.C.D")],
         "The interface and neighbour multicast from an address has to come in by"
     ),
+    spec!(
+        MplsIp,
+        ANY_IF,
+        Modes::ROUTER,
+        [K("mpls"), K("ip")],
+        "Run label distribution here: labels are bound to the routes of the routing table and swapped with the neighbour that runs it too"
+    ),
+    spec!(NoMplsIp, ANY_IF, Modes::ROUTER, [K("no"), K("mpls"), K("ip")], "Stop label distribution on this interface"),
+    spec!(
+        MplsLdpRouterId,
+        Modes::CONFIG,
+        Modes::ROUTER,
+        [K("mpls"), K("ldp"), K("router-id"), Arg("A.B.C.D|Loopback<N>")],
+        "The identifier this router uses for label distribution"
+    ),
+    spec!(
+        MplsLdpRouterId,
+        Modes::CONFIG,
+        Modes::ROUTER,
+        [K("mpls"), K("ldp"), K("router-id"), Arg("A.B.C.D|Loopback<N>"), K("force")],
+        "The identifier this router uses for label distribution"
+    ),
+    spec!(
+        NoMplsLdpRouterId,
+        Modes::CONFIG,
+        Modes::ROUTER,
+        [K("no"), K("mpls"), K("ldp"), K("router-id")],
+        "The highest loopback address is the identifier again"
+    ),
+    spec!(
+        BgpAddressFamilyVpnv4,
+        Modes::BGP,
+        Modes::ROUTER,
+        [K("address-family"), K("vpnv4")],
+        "Configure the VPN-IPv4 address family: which neighbours exchange the routes of VRFs, with their route targets"
+    ),
+    spec!(
+        BgpAddressFamilyVpnv4,
+        Modes::BGP,
+        Modes::ROUTER,
+        [K("address-family"), K("vpnv4"), K("unicast")],
+        "Configure the VPN-IPv4 address family: which neighbours exchange the routes of VRFs, with their route targets"
+    ),
+    spec!(
+        ShowIpBgpVpnv4All,
+        EXECS,
+        Modes::ROUTER,
+        [K("show"), K("ip"), K("bgp"), K("vpnv4"), K("all")],
+        "The VPN routes this router exports and imports, by route distinguisher"
+    ),
+    spec!(ShowIpBgpVpnv4Vrf, EXECS, Modes::ROUTER, [K("show"), K("ip"), K("bgp"), K("vpnv4"), K("vrf"), Arg("NAME")], "The VPN routes of one VRF"),
+    spec!(ShowMplsInterfaces, EXECS, Modes::ROUTER, [K("show"), K("mpls"), K("interfaces")], "The interfaces that run label distribution"),
+    spec!(
+        ShowMplsLdpNeighbor,
+        EXECS,
+        Modes::ROUTER,
+        [K("show"), K("mpls"), K("ldp"), K("neighbor")],
+        "The routers on the other end of an interface that runs MPLS"
+    ),
+    spec!(
+        ShowMplsLdpBindings,
+        EXECS,
+        Modes::ROUTER,
+        [K("show"), K("mpls"), K("ldp"), K("bindings")],
+        "The label each prefix has here and at each neighbour"
+    ),
+    spec!(ShowMplsForwarding, EXECS, Modes::ROUTER, [K("show"), K("mpls"), K("forwarding-table")], "What this router does with each incoming label"),
     spec!(
         McRpAddressOverride,
         Modes::CONFIG,

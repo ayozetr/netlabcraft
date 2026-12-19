@@ -49,6 +49,7 @@ mod knobs_routing;
 mod leftovers;
 mod line_protocol;
 mod line_timeouts;
+mod mpls;
 mod mst;
 mod name_resolution;
 mod nat_timeouts;
