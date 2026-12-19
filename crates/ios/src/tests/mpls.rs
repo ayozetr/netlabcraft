@@ -163,6 +163,9 @@ fn a_session_without_extended_communities_exchanges_nothing_and_survives_a_repla
     let table = n.lab.run(n.pe1, "show ip bgp vpnv4 all");
     assert!(!table.contains("10.2.2.0/24"), "{table}");
     // Typing the running configuration back keeps the setting.
-    n.lab.run(n.pe2, "en\nconf t\nrouter bgp 65000\naddress-family vpnv4\nneighbor 1.1.1.1 activate\nno neighbor 1.1.1.1 send-community extended\nend");
+    n.lab.run(
+        n.pe2,
+        "en\nconf t\nrouter bgp 65000\naddress-family vpnv4\nneighbor 1.1.1.1 activate\nno neighbor 1.1.1.1 send-community extended\nend",
+    );
     assert!(n.lab.run(n.pe2, "show running-config").contains("  no neighbor 1.1.1.1 send-community extended\n"));
 }
