@@ -54,10 +54,6 @@ fn lab(extra: &[&str], hub: bool) -> Session {
         a.users.push(AaaUser { name: "ana".into(), password: "ana-test-pw".into() });
         a.users.push(AaaUser { name: "bob".into(), password: "bob-test-pw".into() });
     });
-    // The switch knows the server's address before the first login (the first packet of a
-    // conversation waits for ARP).
-    cli(&mut s, "S1", "ping 10.0.0.10");
-    cli(&mut s, "S1", "ping 10.0.0.10");
     s
 }
 
@@ -333,14 +329,14 @@ fn multi_domain_takes_one_host_of_each_kind() {
 fn the_new_settings_are_kept_and_written_back_and_errdisable_knows_the_cause() {
     let mut s = lab(&["mab", "authentication periodic", "dot1x timeout reauth-period 120", "authentication order dot1x mab"], false);
     let cfg = cli(&mut s, "S1", "show running-config");
-    assert!(cfg.contains(" mab") && cfg.contains("authentication periodic") && cfg.contains("dot1x timeout reauth-period 120"), "{cfg}");
+    assert!(cfg.contains("\n mab\n") && cfg.contains("authentication periodic") && cfg.contains("dot1x timeout reauth-period 120"), "{cfg}");
     cli(&mut s, "S1", "configure terminal");
     cli(&mut s, "S1", "interface fa0/1");
     cli(&mut s, "S1", "no mab");
     cli(&mut s, "S1", "no authentication periodic");
     cli(&mut s, "S1", "end");
     let cfg = cli(&mut s, "S1", "show running-config");
-    assert!(!cfg.contains(" mab\n") && !cfg.contains("authentication periodic"), "{cfg}");
+    assert!(!cfg.contains("\n mab\n") && !cfg.contains("authentication periodic"), "{cfg}");
     cli(&mut s, "S1", "configure terminal");
     cli(&mut s, "S1", "errdisable recovery cause security-violation");
     cli(&mut s, "S1", "end");
