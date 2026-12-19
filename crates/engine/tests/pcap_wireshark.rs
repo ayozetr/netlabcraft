@@ -351,7 +351,7 @@ fn pim_bootstrap_messages_are_valid_pcap() {
     let mut s = Session::new();
     s.execute("file.new", json!({"sample": "two-subnets"})).unwrap();
     s.execute("sim.advance", json!({"seconds": 10})).unwrap();
-    let script = "enable\nconfigure terminal\nip multicast-routing\ninterface loopback0\nip address 1.1.1.1 255.255.255.255\nexit\n\
+    let script = "enable\nconfigure terminal\nip multicast-routing\ninterface loopback0\nip address 1.1.1.1 255.255.255.255\nip pim sparse-mode\nexit\n\
                   interface g0/0\nip pim sparse-mode\ninterface g0/1\nip pim sparse-mode\nexit\n\
                   ip pim bsr-candidate loopback0 0 5\nip pim rp-candidate loopback0\nend";
     s.execute("cli.script", json!({"device": "R1", "lines": script})).unwrap();
