@@ -167,11 +167,8 @@ impl Sim {
         if !nd.mpls.runs_on(&nif.name) {
             return Out::Untagged;
         }
-        if !cache.contains_key(&nd.id) {
-            let rows = self.local_fecs(t, nd).into_iter().map(|(r, l)| (r.net, l)).collect();
-            cache.insert(nd.id, rows);
-        }
-        match cache.get(&nd.id).and_then(|rows| rows.iter().find(|(n, _)| *n == net)) {
+        let rows = cache.entry(nd.id).or_insert_with(|| self.local_fecs(t, nd).into_iter().map(|(r, l)| (r.net, l)).collect());
+        match rows.iter().find(|(n, _)| *n == net) {
             Some((_, None)) => Out::Pop,
             Some((_, Some(l))) => Out::Swap(*l),
             None => Out::Untagged,
@@ -475,7 +472,7 @@ impl Sim {
             }
             let mut vi = ifc.clone();
             vi.vrf = Some(v.vrf.clone());
-            let saved = std::mem::replace(&mut self.cur_vrf, Some(v.vrf.clone()));
+            let saved = self.cur_vrf.replace(v.vrf.clone());
             let r = self.ip_in(t, d, &vi, rest);
             self.cur_vrf = saved;
             return r;
