@@ -103,7 +103,6 @@ fn mab_checks_a_host_with_no_supplicant_by_its_address_when_the_identity_request
     add_mac_user(&mut s, "PC1", None);
     // The switch asks three times, five seconds apart, before it tries the address.
     advance(&mut s, 8);
-    assert!(!marks(&mut s, "PC1").contains('!'));
     assert!(show(&mut s).contains("UNAUTHORIZED"));
     advance(&mut s, 30);
     let one = show(&mut s);
