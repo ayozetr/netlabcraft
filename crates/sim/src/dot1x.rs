@@ -1315,6 +1315,11 @@ impl Sim {
         let Some(login) = d.ports.get(port).and_then(|p| p.supplicant.clone()) else {
             return Err("no 802.1X login is set on this port: EAPOL ignored".into());
         };
+        // A network card takes frames for its own address and for the PAE group: behind a hub the
+        // switch's request to one host reaches the others too, and they leave it alone.
+        if f.dst != PAE_GROUP && d.ports.get(port).is_some_and(|p| p.mac != f.dst) {
+            return Err("an EAPOL frame for another host: ignored".into());
+        }
         let e = Eapol::decode(&f.payload).map_err(|e| e.to_string())?;
         let peer = t.peer(End { device: d.id, port });
         {
