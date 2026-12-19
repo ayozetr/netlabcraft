@@ -779,7 +779,7 @@ impl Sim {
                     continue;
                 }
                 let hosts = hosts_behind(t, end);
-                if !self.state.get(&d.id).and_then(|s| s.dot1x.get(&port)).is_some_and(|a| a.peer == Some(peer)) {
+                if self.state.get(&d.id).and_then(|s| s.dot1x.get(&port)).is_none_or(|a| a.peer != Some(peer)) {
                     let owner = hosts.iter().find(|h| h.supplicant && h.eapol).or(hosts.first());
                     let a = PortAuth {
                         since: now,
