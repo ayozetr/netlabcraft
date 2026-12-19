@@ -23,6 +23,7 @@ mod bgp_password;
 mod bgp_peer_groups;
 mod bgp_process_timers;
 mod bgp_reflection;
+mod cdp_ageing;
 mod cef;
 mod console_depth;
 mod copy_transfers;
@@ -42,6 +43,7 @@ mod ipsec_modes;
 mod ipsec_pfs;
 mod ipsec_profile;
 mod ipv6_ra;
+mod isakmp_profile;
 mod knobs;
 mod knobs_routing;
 mod leftovers;
@@ -61,6 +63,7 @@ mod ospf_lsdb_copies;
 mod ospf_nssa_bits;
 mod pbr;
 mod pim;
+mod pim_bsr;
 mod pim_more;
 mod ping_dialogs;
 mod pki;
@@ -501,6 +504,8 @@ fn every_command_survives_hostile_arguments() {
                     "en\nconf t\nspanning-tree mst configuration",
                     "en\nconf t\nipv6 router rip R",
                     "en\nconf t\ncrypto ipsec profile P",
+                    "en\nconf t\ncrypto keyring K",
+                    "en\nconf t\ncrypto isakmp profile P",
                     "en\nconf t\ninterface tunnel 0",
                 ] {
                     for l in setup.lines() {

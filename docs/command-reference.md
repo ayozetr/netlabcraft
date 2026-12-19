@@ -552,9 +552,23 @@ Words may be abbreviated to any unambiguous prefix. `?` lists what can follow; T
 | `crypto ipsec profile WORD` | config | router | Define or edit the IPsec settings of a protected tunnel |
 | `no crypto ipsec profile WORD` | config | router | Delete an IPsec profile |
 | `tunnel protection ipsec profile WORD` |  | router | Protect this tunnel's packets with an IPsec profile |
+| `tunnel protection ipsec profile WORD shared` |  | router | Protect this tunnel's packets with an IPsec profile that tunnels from the same source share |
 | `no tunnel protection ipsec profile` |  | router | Send this tunnel's packets unprotected |
 | `no tunnel protection ipsec profile WORD` |  | router | Send this tunnel's packets unprotected |
 | `show crypto ipsec profile` | user, privileged | router | IPsec profiles and the tunnels they protect |
+| `crypto keyring NAME` | config | router | Define or edit a keyring of IKEv1 pre-shared keys |
+| `no crypto keyring NAME` | config | router | Delete a keyring |
+| `pre-shared-key address A.B.C.D [MASK] key KEY` |  | router | Pre-shared key for the peers in an address range |
+| `no pre-shared-key address A.B.C.D [MASK]` |  | router | Delete the key of an address range |
+| `crypto isakmp profile NAME` | config | router | Define or edit an ISAKMP profile |
+| `no crypto isakmp profile NAME` | config | router | Delete an ISAKMP profile |
+| `keyring NAME` |  | router | The keyring that holds the peers' keys |
+| `no keyring` |  | router | Use no keyring |
+| `match identity address A.B.C.D [MASK]` |  | router | Peers this profile accepts |
+| `no match identity address A.B.C.D [MASK]` |  | router | Stop accepting an address range |
+| `set isakmp-profile NAME` |  | router | Take the peer's key from an ISAKMP profile |
+| `no set isakmp-profile` |  | router | Back to the global keys |
+| `show crypto isakmp profile` | user, privileged | router | ISAKMP profiles and their keyrings |
 | `class-map [match-all\|match-any] NAME` | config | router, switch | Define or edit a traffic class |
 | `no class-map [match-all\|match-any] NAME` | config | router, switch | Delete a traffic class |
 | `policy-map NAME` | config | router, switch | Define or edit what happens to each class |
@@ -2459,6 +2473,22 @@ Words may be abbreviated to any unambiguous prefix. `?` lists what can follow; T
 | `ip multicast ttl-threshold <0-255>` | interface, subinterface | router, switch | Send out of this interface only multicast packets whose TTL is above this |
 | `no ip multicast ttl-threshold` | interface, subinterface | router, switch | No TTL limit on multicast sent out of this interface |
 | `show ip rpf A.B.C.D` | user, privileged | router, switch | The interface and neighbour multicast from an address has to come in by |
+| `ip pim rp-address A.B.C.D override` | config | router, switch | The rendezvous point for every group, even when the bootstrap router announces another |
+| `ip pim rp-address A.B.C.D ACL override` | config | router, switch | The rendezvous point for the groups a standard access list permits, even when the bootstrap router announces another |
+| `ip pim bsr-candidate <interface> [<0-32> [<0-255>]]` | config | router, switch | Stand for bootstrap router with the address of an interface, a hash mask length and a priority (the higher wins) |
+| `no ip pim bsr-candidate` | config | router, switch | No longer stand for bootstrap router |
+| `no ip pim bsr-candidate <interface>` | config | router, switch | No longer stand for bootstrap router |
+| `ip pim rp-candidate <interface> [group-list ACL] [priority <0-255>]` | config | router, switch | Offer the address of an interface to the bootstrap router as a rendezvous point (the lower priority wins) |
+| `no ip pim rp-candidate` | config | router, switch | Stop offering a rendezvous point |
+| `no ip pim rp-candidate <interface>` | config | router, switch | Stop offering a rendezvous point |
+| `ip pim ssm default` | config | router, switch | Source-specific multicast for 232.0.0.0/8: no rendezvous point, trees towards the source only |
+| `ip pim ssm range ACL` | config | router, switch | Source-specific multicast for the groups a standard access list permits |
+| `no ip pim ssm` | config | router, switch | No source-specific range |
+| `no ip pim ssm [default\|range ACL]` | config | router, switch | No source-specific range |
+| `ip pim spt-threshold infinity` | config | router, switch | Last-hop routers stay on the shared tree (kept: the simulator switches at the first packet) |
+| `ip pim spt-threshold infinity group-list ACL` | config | router, switch | Last-hop routers stay on the shared tree for the groups a list permits (kept: the simulator switches at the first packet) |
+| `no ip pim spt-threshold` | config | router, switch | Switch to the shortest-path tree at the first packet |
+| `show ip pim bsr-router` | user, privileged | router, switch | The bootstrap router and the rendezvous points it announces |
 
 ## Host shell (PCs and servers)
 

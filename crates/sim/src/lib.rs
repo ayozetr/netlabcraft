@@ -1441,6 +1441,8 @@ pub struct Sim {
     eigrp: Option<eigrp::EigrpState>,
     /// EIGRP neighbours no longer heard, kept until their hold time runs out.
     eigrp_held: Vec<eigrp::Held>,
+    /// CDP entries by (receiving device, port): what each port last heard and until when (µs) it keeps it.
+    cdp_seen: BTreeMap<(DeviceId, usize), cdp::Seen>,
     /// The last EIGRP sequence number each router used.
     eigrp_seqs: BTreeMap<DeviceId, u32>,
     /// BGP: sessions, paths and the messages they carried.
@@ -2561,6 +2563,7 @@ impl Sim {
         if d.ospf.is_none() {
             return Vec::new();
         }
+        self.sync_session_routes(t);
         let f = ospf::fingerprint(t);
         if self.ospf.is_none() || self.ospf_for != f {
             self.ospf_for = f;
@@ -2734,6 +2737,7 @@ impl Sim {
 
     /// RIP's view of the lab (neighbours, routes).
     pub fn rip_state(&mut self, t: &Topology) -> rip::RipState {
+        self.sync_session_routes(t);
         let f = ospf::fingerprint(t);
         let due = self.rip_next_expiry().is_some_and(|u| u <= self.now);
         if self.rip.is_none() || self.rip_for != f || due {
@@ -2844,6 +2848,7 @@ impl Sim {
     }
 
     pub fn ospf_state(&mut self, t: &Topology) -> ospf::OspfState {
+        self.sync_session_routes(t);
         let f = ospf::fingerprint(t);
         if self.ospf.is_none() || self.ospf_for != f {
             self.ospf_for = f;

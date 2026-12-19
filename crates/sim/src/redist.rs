@@ -71,6 +71,53 @@ pub struct Seeds {
     pub ospf: BTreeMap<DeviceId, Vec<OspfSeed>>,
 }
 
+thread_local! {
+    /// The static routes the sessions of VPN routers inject (`reverse-route`), per router: sessions are
+    /// state of the running simulator, but the protocols are computed from the lab alone, so the
+    /// simulator hands them over here before it asks for a table or a state.
+    static SESSION_ROUTES: std::cell::RefCell<BTreeMap<DeviceId, Vec<RouteEntry>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
+/// Sets the routes `reverse-route` has installed for the sessions that are up now.
+pub(crate) fn set_session_routes(routes: BTreeMap<DeviceId, Vec<RouteEntry>>) {
+    SESSION_ROUTES.with(|c| {
+        if *c.borrow() != routes {
+            *c.borrow_mut() = routes;
+        }
+    });
+}
+
+/// A number that changes when the session routes do, mixed into the fingerprints that guard the caches.
+pub(crate) fn session_routes_hash() -> u64 {
+    use std::hash::{Hash, Hasher};
+    SESSION_ROUTES.with(|c| {
+        let c = c.borrow();
+        if c.is_empty() {
+            return 0;
+        }
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for (id, rows) in c.iter() {
+            id.hash(&mut h);
+            for r in rows {
+                (r.net.addr, r.net.prefix, r.via).hash(&mut h);
+            }
+        }
+        h.finish()
+    })
+}
+
+/// Adds the session routes of a router to a routing table it has worked out (a static route a
+/// `redistribute static` takes), unless the table has a route to the network at least as good.
+pub(crate) fn add_session_routes(d: &Device, table: &mut Vec<RouteEntry>) {
+    SESSION_ROUTES.with(|c| {
+        for row in c.borrow().get(&d.id).into_iter().flatten() {
+            if !table.iter().any(|x| x.net == row.net && x.distance <= row.distance) {
+                table.push(row.clone());
+            }
+        }
+    });
+}
+
 fn wants(d: &Device) -> bool {
     d.ospf.as_ref().is_some_and(|o| !o.redistribute.is_empty())
         || d.rip.as_ref().is_some_and(|r| !r.redistribute.is_empty())
@@ -108,7 +155,7 @@ fn tables(t: &Topology, seeds: &Seeds) -> BTreeMap<DeviceId, Vec<RouteEntry>> {
     let r = if t.devices.iter().any(|x| x.rip.is_some()) { crate::rip::compute_seeded(t, &[], seeds).routes } else { BTreeMap::new() };
     let mut base: BTreeMap<DeviceId, Vec<RouteEntry>> = BTreeMap::new();
     for d in t.devices.iter().filter(|d| d.routes_ip()) {
-        let table = crate::routing_table_with(
+        let mut table = crate::routing_table_with(
             t,
             d,
             e.get(&d.id).map_or(&[][..], Vec::as_slice),
@@ -116,6 +163,7 @@ fn tables(t: &Topology, seeds: &Seeds) -> BTreeMap<DeviceId, Vec<RouteEntry>> {
             r.get(&d.id).map_or(&[][..], Vec::as_slice),
             &[],
         );
+        add_session_routes(d, &mut table);
         base.insert(d.id, table);
     }
     if !t.devices.iter().any(wants_bgp) {
@@ -124,7 +172,7 @@ fn tables(t: &Topology, seeds: &Seeds) -> BTreeMap<DeviceId, Vec<RouteEntry>> {
     let b = crate::bgp::standalone_all(t, &base);
     let mut out = BTreeMap::new();
     for d in t.devices.iter().filter(|d| d.routes_ip()) {
-        let table = crate::routing_table_with(
+        let mut table = crate::routing_table_with(
             t,
             d,
             e.get(&d.id).map_or(&[][..], Vec::as_slice),
@@ -132,6 +180,7 @@ fn tables(t: &Topology, seeds: &Seeds) -> BTreeMap<DeviceId, Vec<RouteEntry>> {
             r.get(&d.id).map_or(&[][..], Vec::as_slice),
             b.get(&d.id).map_or(&[][..], Vec::as_slice),
         );
+        add_session_routes(d, &mut table);
         out.insert(d.id, table);
     }
     out

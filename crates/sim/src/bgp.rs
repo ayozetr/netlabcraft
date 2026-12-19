@@ -1442,7 +1442,9 @@ pub fn standalone_routes(t: &Topology, d: &Device) -> Vec<BgpRoute> {
     let mut base = BTreeMap::new();
     for x in t.devices.iter().filter(|x| x.routes_ip()) {
         let (e, o, r) = (e.remove(&x.id).unwrap_or_default(), o.remove(&x.id).unwrap_or_default(), r.remove(&x.id).unwrap_or_default());
-        base.insert(x.id, crate::routing_table_with(t, x, &e, &o, &r, &[]));
+        let mut table = crate::routing_table_with(t, x, &e, &o, &r, &[]);
+        crate::redist::add_session_routes(x, &mut table);
+        base.insert(x.id, table);
     }
     standalone_all(t, &base).remove(&d.id).unwrap_or_default()
 }
@@ -1497,6 +1499,7 @@ impl Sim {
             return;
         }
         let now = self.now;
+        self.sync_session_routes(t);
         let f = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1521,7 +1524,9 @@ impl Sim {
                 let e = self.eigrp_routes(t, d);
                 let o = self.ospf_routes(t, d);
                 let r = self.rip_routes(t, d);
-                base.insert(d.id, crate::routing_table_with(t, d, &e, &o, &r, &[]));
+                let mut table = crate::routing_table_with(t, d, &e, &o, &r, &[]);
+                crate::redist::add_session_routes(d, &mut table);
+                base.insert(d.id, table);
             }
             let mut base6 = BTreeMap::new();
             for d in t.devices.iter().filter(|d| crate::v6::routes6(d)) {

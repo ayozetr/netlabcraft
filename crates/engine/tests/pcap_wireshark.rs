@@ -340,6 +340,28 @@ fn traffic_typed_by_a_user_is_valid_pcap() {
     rep.finish();
 }
 
+/// A router that stands for bootstrap router and offers a rendezvous point sends bootstrap messages (PIM type 4) every 60 s,
+/// next to its hellos; `tshark` reads them and must not call them malformed (the check above fails the test then).
+#[test]
+fn pim_bootstrap_messages_are_valid_pcap() {
+    if !tools_present() {
+        return;
+    }
+    let mut rep = Report::default();
+    let mut s = Session::new();
+    s.execute("file.new", json!({"sample": "two-subnets"})).unwrap();
+    s.execute("sim.advance", json!({"seconds": 10})).unwrap();
+    let script = "enable\nconfigure terminal\nip multicast-routing\ninterface loopback0\nip address 1.1.1.1 255.255.255.255\nip pim sparse-mode\nexit\n\
+                  interface g0/0\nip pim sparse-mode\ninterface g0/1\nip pim sparse-mode\nexit\n\
+                  ip pim bsr-candidate loopback0 0 5\nip pim rp-candidate loopback0\nend";
+    s.execute("cli.script", json!({"device": "R1", "lines": script})).unwrap();
+    s.execute("sim.advance", json!({"seconds": 70})).unwrap();
+    let (path, frames) = export(&mut s, "pim-bootstrap.pcap", "ethernet");
+    rep.check_file("two-subnets (PIM)", &path, frames, "ether", "pcap");
+    rep.require("two-subnets (PIM)", &path, &["pim", "pim.type == 0", "pim.type == 4"]);
+    rep.finish();
+}
+
 /// One PDU per application: (application, extra parameters, `to`, frames it must put on the wire, frames it should).
 struct App {
     app: &'static str,
