@@ -9,8 +9,14 @@
 //! holdtime` (180 s), the first a few seconds after the lab starts. They are built from the device's state
 //! when they are due, so `no cdp run` and `no cdp enable` silence them, and switches and routers
 //! that receive one take it in quietly (it is a link-local group address, never forwarded).
+//!
+//! Entries age: each port keeps what it last heard for the sender's hold time (refreshed when the
+//! sender's timer comes round), so a neighbour that goes silent with the cable still up stays listed,
+//! its time left counting down, until the hold time runs out ([`Sim::cdp_silent`]).
 
-use netlabcraft_core::Ipv4Net;
+use std::collections::BTreeMap;
+
+use netlabcraft_core::{DeviceId, Ipv4Net};
 use netlabcraft_model::{Device, DeviceKind, End, Topology};
 use netlabcraft_wire::Frame;
 use netlabcraft_wire::cdp::{self, Cdp};
@@ -101,9 +107,68 @@ pub fn advertisement(d: &Device, port: usize) -> Option<Cdp> {
     })
 }
 
+/// What a port last heard from its neighbour, and when it forgets it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Seen {
+    pub neighbor: Neighbor,
+    /// Simulated time (µs) the entry expires at: the sender's hold time after its last advertisement.
+    pub until: u64,
+}
+
 impl Sim {
+    /// Neighbours a device still lists though they no longer advertise (`no cdp run` or `no cdp enable`
+    /// at their end, with the cable still up): each is kept until the hold time of its last
+    /// advertisement runs out. The second value is the seconds left. A cable that goes down, or
+    /// discovery turned off at this end, clears the entry at once.
+    pub fn cdp_silent(&self, t: &Topology, d: &Device) -> Vec<(Neighbor, u64)> {
+        if !speaks(d) {
+            return Vec::new();
+        }
+        let live = neighbors(t, d);
+        let mut out = Vec::new();
+        for ((id, port), seen) in &self.cdp_seen {
+            if *id != d.id || seen.until <= self.now || live.iter().any(|n| n.local == seen.neighbor.local) {
+                continue;
+            }
+            let end = End { device: d.id, port: *port };
+            if d.ports.get(*port).is_some_and(|p| !p.cdp_off) && port_up(t, end) && t.peer(end).is_some() {
+                out.push((seen.neighbor.clone(), (seen.until - self.now).div_ceil(1_000_000)));
+            }
+        }
+        out
+    }
+
+    /// Keeps the table of what each port heard: a neighbour that advertises refreshes its entry (at
+    /// its own timer, and when it first appears), one that went silent keeps the old one until it expires.
+    fn age_cdp(&mut self, t: &Topology, at: u64) {
+        let second = at / 1_000_000;
+        let mut live: BTreeMap<(DeviceId, usize), Neighbor> = BTreeMap::new();
+        for d in t.devices.iter().filter(|d| speaks(d)) {
+            for n in neighbors(t, d) {
+                if let Some(i) = d.ports.iter().position(|p| p.name == n.local) {
+                    live.insert((d.id, i), n);
+                }
+            }
+        }
+        // Forget what no longer applies: expired, receiver not listening, cable down.
+        self.cdp_seen.retain(|(id, port), seen| {
+            let Some(d) = t.device(*id).filter(|d| speaks(d)) else { return false };
+            let end = End { device: *id, port: *port };
+            seen.until > at && d.ports.get(*port).is_some_and(|p| !p.cdp_off) && port_up(t, end) && t.peer(end).is_some()
+        });
+        for (key, n) in live {
+            let Some(sender) = t.devices.iter().find(|x| x.name == n.name) else { continue };
+            let due = second % timer_secs(sender) == FIRST_AT_SECS % timer_secs(sender);
+            let fresh = !self.cdp_seen.get(&key).is_some_and(|s| s.neighbor == n);
+            if due || fresh {
+                self.cdp_seen.insert(key, Seen { neighbor: n, until: at + u64::from(hold_secs(sender)) * 1_000_000 });
+            }
+        }
+    }
+
     /// The advertisements due at control tick `at` (a microsecond time that is a whole second).
     pub(crate) fn send_cdp(&mut self, t: &Topology, at: u64) {
+        self.age_cdp(t, at);
         let second = at / 1_000_000;
         let mut frames = Vec::new();
         for d in t.devices.iter().filter(|d| speaks(d)) {

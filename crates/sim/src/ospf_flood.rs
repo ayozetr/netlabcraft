@@ -308,6 +308,7 @@ impl Sim {
     /// Runs `f` with OSPF's computed state, brought up to date first. The state is taken out of the
     /// simulator while `f` runs, so `f` must not ask for it again.
     pub(crate) fn with_ospf<R>(&mut self, t: &Topology, f: impl FnOnce(&mut Sim, &OspfState) -> R) -> Option<R> {
+        self.sync_session_routes(t);
         let fp = ospf::fingerprint(t);
         if self.ospf.is_none() || self.ospf_for != fp {
             self.ospf_for = fp;
