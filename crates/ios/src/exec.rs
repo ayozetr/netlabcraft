@@ -34,6 +34,7 @@ pub(crate) mod keychain;
 pub(crate) mod knobs;
 pub(crate) mod l2sec;
 pub(crate) mod mgmt;
+pub(crate) mod mpls;
 pub(crate) mod mst;
 pub(crate) mod netflow;
 pub(crate) mod pbr;
@@ -103,6 +104,8 @@ pub enum Mode {
     /// `R1(config-router-af)#` under `address-family ipv6` of `router bgp N` (it shares the BGP
     /// command bit: the commands that differ per family read the mode).
     BgpAf6,
+    /// `R1(config-router-af)#` under `address-family vpnv4` of `router bgp N`.
+    BgpAfVpn4,
     /// `R1(config-route-map)#`: the route map's name and the clause's sequence number.
     RouteMap(String, u32),
     /// `R1(config-rtr)#` under `ipv6 router eigrp N` (the EIGRP command bits, checked apart).
@@ -214,7 +217,7 @@ impl Mode {
             Mode::Rip | Mode::Rip6 => Modes::RIP,
             Mode::Ospf6 => Modes::OSPF6,
             Mode::Eigrp | Mode::Eigrp6 => Modes::EIGRP,
-            Mode::Bgp | Mode::BgpAf6 => Modes::BGP,
+            Mode::Bgp | Mode::BgpAf6 | Mode::BgpAfVpn4 => Modes::BGP,
             Mode::RouteMap(..) => Modes::ROUTE_MAP,
             Mode::Acl6(_) => Modes::ACL6,
             Mode::Dhcp6(_) => Modes::DHCP6,
@@ -846,7 +849,7 @@ pub fn prompt(t: &Topology, dev: DeviceId, cli: &Cli) -> String {
         Mode::Svi(_) => format!("{n}(config-if)#"),
         Mode::Bgp | Mode::Rip | Mode::Eigrp if cli.vrf_ctx.is_some() => format!("{n}(config-router-af)#"),
         Mode::Ospf | Mode::Rip | Mode::Eigrp | Mode::Bgp => format!("{n}(config-router)#"),
-        Mode::BgpAf6 => format!("{n}(config-router-af)#"),
+        Mode::BgpAf6 | Mode::BgpAfVpn4 => format!("{n}(config-router-af)#"),
         Mode::Vrf(_) => format!("{n}(config-vrf)#"),
         Mode::RouteMap(..) => format!("{n}(config-route-map)#"),
         Mode::Ospf6 | Mode::Eigrp6 | Mode::Rip6 => format!("{n}(config-rtr)#"),
@@ -1371,6 +1374,7 @@ fn dispatch_line(t: &mut Topology, sim: &mut Sim, dev: DeviceId, cli: &mut Cli, 
                 | Mode::Eigrp
                 | Mode::Bgp
                 | Mode::BgpAf6
+                | Mode::BgpAfVpn4
                 | Mode::RouteMap(..)
                 | Mode::Eigrp6
                 | Mode::Rip6
@@ -1527,7 +1531,7 @@ fn dispatch_line(t: &mut Topology, sim: &mut Sim, dev: DeviceId, cli: &mut Cli, 
                 | Mode::VoiceRegGlobal
                 | Mode::VoiceRegDn(_)
                 | Mode::VoiceRegPool(_) => Mode::Config,
-                Mode::BgpAf6 => Mode::Bgp,
+                Mode::BgpAf6 | Mode::BgpAfVpn4 => Mode::Bgp,
                 Mode::Ikev2Peer(ref k, _) => Mode::Ikev2Keyring(k.clone()),
                 Mode::KeyChainKey(ref k, _) => Mode::KeyChain(k.clone()),
                 // A class inside a policy map goes back to the policy map.
@@ -5070,6 +5074,7 @@ fn dispatch_line(t: &mut Topology, sim: &mut Sim, dev: DeviceId, cli: &mut Cli, 
         | Id::NoBgpNeighborActivate
         | Id::BgpAddressFamily
         | Id::BgpAddressFamily6
+        | Id::BgpAddressFamilyVpnv4
         | Id::ShowBgpIpv6Summary
         | Id::ShowBgpIpv6Table
         | Id::ShowBgpIpv6Prefix
@@ -5081,6 +5086,16 @@ fn dispatch_line(t: &mut Topology, sim: &mut Sim, dev: DeviceId, cli: &mut Cli, 
             c.cli.vrf_ctx = None;
             bgp::option_command(&mut c, spec, &args)
         }
+        Id::MplsIp
+        | Id::NoMplsIp
+        | Id::MplsLdpRouterId
+        | Id::NoMplsLdpRouterId
+        | Id::ShowIpBgpVpnv4All
+        | Id::ShowIpBgpVpnv4Vrf
+        | Id::ShowMplsInterfaces
+        | Id::ShowMplsLdpNeighbor
+        | Id::ShowMplsLdpBindings
+        | Id::ShowMplsForwarding => mpls::command(&mut c, spec.id, &args),
         Id::FlowExportDestination
         | Id::NoFlowExportDestination
         | Id::FlowExportVersion

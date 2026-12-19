@@ -59,6 +59,7 @@ pub mod lang;
 mod lang_parse;
 pub mod logcfg;
 pub mod mgmt;
+pub mod mpls;
 pub mod netflow;
 pub mod ospf;
 pub mod ospf6;
@@ -1535,6 +1536,9 @@ pub struct Sim {
     vrf_subs: BTreeMap<String, vrf::VrfSim>,
     /// The VRF the packet being handled belongs to (`None`: the global table).
     cur_vrf: Option<String>,
+    /// The labels a VPN route chose for the datagram about to be sent: its destination and the
+    /// stack to push (see `mpls.rs`).
+    mpls_pending: Option<(Ipv4Addr, Vec<u32>)>,
     /// The lab the VRF simulations were last made from.
     vrf_src: Option<Topology>,
     /// Storm control: what each port took in, by kind of traffic.
@@ -2573,7 +2577,7 @@ impl Sim {
         if let Some(v) = self.cur_vrf.clone()
             && d.vrf(&v).is_some()
         {
-            return self.vrf_route(d, &v, src, dst);
+            return self.vrf_route(t, d, &v, src, dst);
         }
         let e = self.eigrp_routes(t, d);
         let o = self.ospf_routes(t, d);
@@ -3315,6 +3319,7 @@ impl Sim {
         let r = match f.ethertype {
             ETHERTYPE_ARP => self.arp_in(t, d, &ifc, &f.payload),
             ETHERTYPE_IPV4 => self.ip_in(t, d, &ifc, &f.payload),
+            netlabcraft_wire::mpls::ETHERTYPE_MPLS => self.mpls_in(t, d, &ifc, &f.payload),
             other => Err(format!("ethertype 0x{other:04x} not understood")),
         };
         self.cur_vrf = saved;
@@ -3994,6 +3999,11 @@ impl Sim {
         if datagram.len() > usize::from(mtu) {
             return self.transmit_mtu(t, d, out, nh, datagram, mtu);
         }
+        // A packet that follows a route imported from a VPN goes out as an MPLS frame.
+        let datagram = match self.mpls_impose(t, d, out, nh, datagram) {
+            Ok(()) => return Ok(()),
+            Err(back) => back,
+        };
         // Into a GRE tunnel: encapsulated and routed again.
         if vpn::is_tunnel(out.port) {
             let datagram = if d.qos.applied.is_empty() {

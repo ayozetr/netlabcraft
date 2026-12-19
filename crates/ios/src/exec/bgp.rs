@@ -451,6 +451,18 @@ pub(super) fn command(c: &mut Ctx, id: Id, args: &[String]) -> R {
                 (true, "both") | (false, "" | "both") => (true, true),
                 _ => return Err("% Say both, standard or extended".into()),
             };
+            if c.cli.mode == Mode::BgpAfVpn4 {
+                edit(process(c)?, arg(0), |n| {
+                    if !n.vpnv4 {
+                        return Err("% Activate the neighbour first (`neighbor ADDRESS activate`)".into());
+                    }
+                    if extended {
+                        n.vpnv4_extended = on;
+                    }
+                    Ok(())
+                })?;
+                return Ok(String::new());
+            }
             let six = af6(c);
             edit(process(c)?, arg(0), |n| {
                 let (std_slot, ext_slot) =
@@ -980,6 +992,15 @@ pub(super) fn option_command(c: &mut Ctx, spec: &Spec, args: &[String]) -> R {
             if c.cli.mode == Mode::BgpAf6 {
                 return super::bgp6::activate(c, arg(0), on);
             }
+            if c.cli.mode == Mode::BgpAfVpn4 {
+                // IOS adds `send-community extended` when a neighbour is activated for VPNv4.
+                edit(process(c)?, arg(0), |n| {
+                    n.vpnv4 = on;
+                    n.vpnv4_extended = on;
+                    Ok(())
+                })?;
+                return Ok(String::new());
+            }
             edit(process(c)?, arg(0), |n| {
                 n.activated = on;
                 Ok(())
@@ -994,6 +1015,11 @@ pub(super) fn option_command(c: &mut Ctx, spec: &Spec, args: &[String]) -> R {
         Id::BgpAddressFamily6 => {
             process(c)?;
             c.cli.mode = Mode::BgpAf6;
+            Ok(String::new())
+        }
+        Id::BgpAddressFamilyVpnv4 => {
+            process(c)?;
+            c.cli.mode = Mode::BgpAfVpn4;
             Ok(String::new())
         }
         Id::BgpExitAddressFamily => {
@@ -1219,6 +1245,7 @@ pub(crate) fn running_config(s: &mut String, d: &Device) {
         }
     }
     super::bgp6::running_config(s, b);
+    super::mpls::bgp_lines(s, b);
     for r in &b.redistribute {
         let map = b.redistribute_maps.get(r.word()).map_or(String::new(), |m| format!(" route-map {m}"));
         match r {

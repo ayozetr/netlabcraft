@@ -63,6 +63,13 @@ pub struct Family6 {
     /// announces the multiprotocol capability for them).
     #[serde(default)]
     pub activated: bool,
+    /// `neighbor … activate` under `address-family vpnv4`: the neighbour exchanges VPN-IPv4 routes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vpnv4: bool,
+    /// `neighbor … send-community extended|both` under `address-family vpnv4` (the route targets
+    /// travel in extended communities, so a VPN session needs it).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vpnv4_extended: bool,
     #[serde(default)]
     pub next_hop_self: bool,
     #[serde(default)]
@@ -478,6 +485,8 @@ impl Neighbor {
             distribute_in: None,
             distribute_out: None,
             activated: false,
+            vpnv4: false,
+            vpnv4_extended: false,
             options: BTreeMap::new(),
             peer_group: None,
         }

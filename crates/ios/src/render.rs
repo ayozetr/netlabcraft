@@ -236,6 +236,7 @@ pub fn running_config(d: &Device) -> String {
     crate::exec::l2sec::global_lines(&mut s, d);
     crate::exec::igmp::global_lines(&mut s, d);
     crate::exec::pim::global_lines(&mut s, d);
+    crate::exec::mpls::global_lines(&mut s, d);
     crate::exec::archive::running_config(&mut s, d);
     crate::exec::srcguard::global_lines(&mut s, d);
     crate::exec::l2sec::relay_global_lines(&mut s, d);
@@ -409,6 +410,7 @@ pub fn running_config(d: &Device) -> String {
         crate::exec::netflow::iface_lines(&mut s, d, &p.name);
         crate::exec::knobs::iface_lines(&mut s, d, &p.name);
         crate::exec::pim::iface_lines(&mut s, d, &p.name);
+        crate::exec::mpls::iface_lines(&mut s, d, &p.name);
         // Routers write both states: their ports start shut, so a replay must say which are up.
         if p.shutdown {
             let _ = writeln!(s, " shutdown");
@@ -444,6 +446,7 @@ pub fn running_config(d: &Device) -> String {
             crate::exec::netflow::iface_lines(&mut s, d, &format!("{}.{}", p.name, sub.number));
             crate::exec::knobs::iface_lines(&mut s, d, &format!("{}.{}", p.name, sub.number));
             crate::exec::pim::iface_lines(&mut s, d, &format!("{}.{}", p.name, sub.number));
+            crate::exec::mpls::iface_lines(&mut s, d, &format!("{}.{}", p.name, sub.number));
             if sub.shutdown {
                 let _ = writeln!(s, " shutdown");
             }

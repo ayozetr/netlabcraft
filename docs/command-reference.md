@@ -1858,7 +1858,7 @@ Words may be abbreviated to any unambiguous prefix. `?` lists what can follow; T
 | `no ip vrf NAME` | config | router, switch | Delete a VRF; its interfaces go back to the global table |
 | `rd ASN:NN\|A.B.C.D:NN` |  | router, switch | The route distinguisher that makes this VRF's prefixes unique |
 | `no rd` |  | router, switch | Remove the route distinguisher |
-| `route-target {import\|export\|both} ASN:NN\|A.B.C.D:NN` |  | router, switch | A route target this VRF imports or exports (kept and shown; VRF-lite does not move routes with it) |
+| `route-target {import\|export\|both} ASN:NN\|A.B.C.D:NN` |  | router, switch | A route target this VRF imports or exports: with `address-family vpnv4` it moves routes between the VRFs of provider edge routers |
 | `no route-target {import\|export\|both} ASN:NN\|A.B.C.D:NN` |  | router, switch | Remove a route target |
 | `description TEXT` |  | router, switch | Describe the VRF |
 | `ip vrf forwarding NAME` | interface, subinterface | router, switch | Put this interface in a VRF (its IPv4 address is removed) |
@@ -2453,6 +2453,19 @@ Words may be abbreviated to any unambiguous prefix. `?` lists what can follow; T
 | `ip multicast ttl-threshold <0-255>` | interface, subinterface | router, switch | Send out of this interface only multicast packets whose TTL is above this |
 | `no ip multicast ttl-threshold` | interface, subinterface | router, switch | No TTL limit on multicast sent out of this interface |
 | `show ip rpf A.B.C.D` | user, privileged | router, switch | The interface and neighbour multicast from an address has to come in by |
+| `mpls ip` | interface, subinterface | router | Run label distribution here: labels are bound to the routes of the routing table and swapped with the neighbour that runs it too |
+| `no mpls ip` | interface, subinterface | router | Stop label distribution on this interface |
+| `mpls ldp router-id A.B.C.D\|Loopback<N>` | config | router | The identifier this router uses for label distribution |
+| `mpls ldp router-id A.B.C.D\|Loopback<N> force` | config | router | The identifier this router uses for label distribution |
+| `no mpls ldp router-id` | config | router | The highest loopback address is the identifier again |
+| `address-family vpnv4` |  | router | Configure the VPN-IPv4 address family: which neighbours exchange the routes of VRFs, with their route targets |
+| `address-family vpnv4 unicast` |  | router | Configure the VPN-IPv4 address family: which neighbours exchange the routes of VRFs, with their route targets |
+| `show ip bgp vpnv4 all` | user, privileged | router | The VPN routes this router exports and imports, by route distinguisher |
+| `show ip bgp vpnv4 vrf NAME` | user, privileged | router | The VPN routes of one VRF |
+| `show mpls interfaces` | user, privileged | router | The interfaces that run label distribution |
+| `show mpls ldp neighbor` | user, privileged | router | The routers on the other end of an interface that runs MPLS |
+| `show mpls ldp bindings` | user, privileged | router | The label each prefix has here and at each neighbour |
+| `show mpls forwarding-table` | user, privileged | router | What this router does with each incoming label |
 
 ## Host shell (PCs and servers)
 
