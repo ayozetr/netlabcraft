@@ -277,7 +277,7 @@ pub(super) fn command(c: &mut Ctx, id: Id, args: &[String]) -> R {
             } else {
                 vec![ErrCause::parse(arg(0)).ok_or_else(|| {
                     format!(
-                        "% `{}` is not a cause: bpduguard, psecure-violation, dhcp-rate-limit, arp-inspection, storm-control, udld or all",
+                        "% `{}` is not a cause: bpduguard, psecure-violation, dhcp-rate-limit, arp-inspection, storm-control, udld, security-violation or all",
                         arg(0)
                     )
                 })?]
@@ -298,7 +298,7 @@ pub(super) fn command(c: &mut Ctx, id: Id, args: &[String]) -> R {
             } else {
                 vec![ErrCause::parse(arg(0)).ok_or_else(|| {
                     format!(
-                        "% `{}` is not a cause: bpduguard, psecure-violation, dhcp-rate-limit, arp-inspection, storm-control, udld or all",
+                        "% `{}` is not a cause: bpduguard, psecure-violation, dhcp-rate-limit, arp-inspection, storm-control, udld, security-violation or all",
                         arg(0)
                     )
                 })?]
@@ -919,6 +919,7 @@ pub(crate) fn cause_words(cause: Option<ErrCause>) -> &'static str {
         ErrCause::ArpInspection => "the ARP inspection rate limit",
         ErrCause::StormControl => "storm control",
         ErrCause::Udld => "UDLD (a one-way link)",
+        ErrCause::SecurityViolation => "an 802.1X security violation",
     }
 }
 

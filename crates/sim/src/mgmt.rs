@@ -122,7 +122,8 @@ impl Sim {
                 let user = req.user().unwrap_or_default();
                 let password = req.hidden_password().map(|h| reveal_password(h, &client.secret, &req.authenticator)).unwrap_or_default();
                 let good = d.services.aaa.users.iter().any(|x| x.name == user && x.password == password);
-                let answer = Radius::answer(&req, good, if good { "Welcome" } else { "Login refused" }, &client.secret);
+                let vlan = d.services.aaa.vlan_of(&user);
+                let answer = Radius::answer_vlan(&req, good, if good { "Welcome" } else { "Login refused" }, &client.secret, vlan);
                 self.udp_out(t, d, me, ip.src, RADIUS_PORT, u.src_port, answer.encode())
             }
             (SNMP_PORT, _) if matches!(d.kind, DeviceKind::Router | DeviceKind::Switch) && snmp::version(&u.payload) == Some(3) => {

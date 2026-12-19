@@ -210,6 +210,7 @@ pub fn run(s: &mut Session, id: &str, p: &Value) -> Result<Value> {
             sv.aaa.clients.truncate(MAX_ITEMS);
             sv.aaa.users.truncate(MAX_ITEMS);
             sv.aaa.profiles.truncate(netlabcraft_model::services::MAX_PROFILES);
+            sv.aaa.vlans.truncate(MAX_ITEMS);
             for c in &mut sv.aaa.clients {
                 c.name = c.name.chars().take(64).collect();
                 c.secret = c.secret.chars().take(63).collect();

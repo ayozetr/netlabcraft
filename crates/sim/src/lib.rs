@@ -2055,6 +2055,12 @@ impl Sim {
                 self.ospf_fire(t);
                 continue;
             }
+            // 802.1X: a login that waited too long, a quiet period, a re-authentication.
+            if let Some(h) = self.dot1x_next_expiry(t).filter(|h| *h <= deadline && next.is_none_or(|q| *h <= q)) {
+                self.now = self.now.max(h);
+                self.dot1x_fire(t);
+                continue;
+            }
             // So is a VRRP group's master down interval.
             if let Some(h) = self.vrrp_next_expiry().filter(|h| *h <= deadline && next.is_none_or(|q| *h <= q)) {
                 self.now = self.now.max(h);
@@ -3045,7 +3051,7 @@ impl Sim {
         if let Some(r) = self.central_in(t, d, in_port, &f) {
             return r;
         }
-        if let Some(why) = self.dot1x_ingress(d, in_port) {
+        if let Some(why) = self.dot1x_ingress(d, in_port, f.src) {
             return Err(why);
         }
         let sp = &d.ports.get(in_port).ok_or("no port")?.switchport;
