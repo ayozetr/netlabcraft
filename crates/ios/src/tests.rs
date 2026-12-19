@@ -23,6 +23,7 @@ mod bgp_password;
 mod bgp_peer_groups;
 mod bgp_process_timers;
 mod bgp_reflection;
+mod cdp_ageing;
 mod cef;
 mod console_depth;
 mod copy_transfers;

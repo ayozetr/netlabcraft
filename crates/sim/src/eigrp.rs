@@ -550,6 +550,7 @@ impl Sim {
             return;
         }
         let now = self.now;
+        self.sync_session_routes(t);
         let f = crate::ospf::fingerprint(t);
         let expired: Vec<Held> = self.eigrp_held.iter().filter(|h| h.until <= now).cloned().collect();
         if self.eigrp.is_some() && self.eigrp_for == f && expired.is_empty() {

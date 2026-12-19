@@ -50,3 +50,22 @@ fn the_far_network_is_a_static_route_while_the_association_is_up() {
     lab.run(r1, "clear crypto sa");
     assert!(row(&mut lab, r1, "192.168.2.0/24").is_none());
 }
+
+#[test]
+fn redistribute_static_hands_the_session_route_to_a_neighbour_and_takes_it_back() {
+    let (mut lab, r1, _isp, r2, a) = two_sites();
+    let core = lab.add(netlabcraft_model::DeviceKind::Router);
+    lab.cable(r1, "g0/2", core, "g0/0");
+    lab.run(r1, "en\nconf t\nint g0/2\nip add 10.9.9.1 255.255.255.0\nno shut\nrouter rip\nversion 2\nnetwork 10.9.9.0\nredistribute static\nend");
+    lab.run(core, "en\nconf t\nint g0/0\nip add 10.9.9.2 255.255.255.0\nno shut\nrouter rip\nversion 2\nnetwork 10.9.9.0\nend");
+    site(&mut lab, r1, "192.168.1.0 0.0.0.255 192.168.2.0 0.0.0.255", "198.51.100.1", true);
+    site(&mut lab, r2, "192.168.2.0 0.0.0.255 192.168.1.0 0.0.0.255", "203.0.113.1", false);
+    // No association yet, so nothing for the neighbour to learn.
+    assert!(row(&mut lab, core, "192.168.2.0/24").is_none());
+    assert!(ping_settled(&mut lab, a, "192.168.2.10").contains("4 answered"));
+    let learned = row(&mut lab, core, "192.168.2.0/24").unwrap_or_default();
+    assert!(learned.starts_with('R') && learned.contains("via 10.9.9.1"), "{learned}");
+    // The session ends, and so does the route.
+    lab.run(r1, "clear crypto sa");
+    assert!(row(&mut lab, core, "192.168.2.0/24").is_none());
+}
