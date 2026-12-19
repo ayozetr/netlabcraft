@@ -38,6 +38,7 @@ pub mod ipv6;
 pub mod lacp;
 pub mod lldp;
 pub mod md5;
+pub mod mpls;
 pub mod pim;
 pub mod ripng;
 pub mod rsa;
@@ -1121,6 +1122,16 @@ fn summarize_depth(bytes: &[u8], depth: u8) -> (Protocol, String) {
             },
             Err(e) => (Protocol::Stp, format!("STP ({e}){tag}")),
         },
+        mpls::ETHERTYPE_MPLS => {
+            let what = match mpls::decode(&f.payload) {
+                Ok((_, rest)) if rest.first().is_some_and(|b| b >> 4 == 4) => {
+                    let inner = Frame { dst: f.dst, src: f.src, vlan: None, ethertype: ETHERTYPE_IPV4, payload: rest.to_vec() }.encode();
+                    summarize_depth(&inner, depth + 1).1
+                }
+                _ => String::new(),
+            };
+            (Protocol::Other, format!("{} carrying {what}{tag}", mpls::describe(&f.payload)))
+        }
         other => (Protocol::Other, format!("ethertype 0x{other:04x}{tag}")),
     }
 }
