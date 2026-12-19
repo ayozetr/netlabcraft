@@ -2,7 +2,7 @@
 
 **Stage: pre-alpha** · every alpha and beta gate is met, packages are built by `release.yml` (not code-signed yet); the owner decides when the stage label changes
 
-> **Last reviewed:** 2026-12-19 · **Last updated:** 2026-12-19 · **Change:** minor (CDP entries age: a neighbour that stops advertising stays listed until its hold time runs out; `redistribute static` takes the routes `reverse-route` installs; `reverse-route` installs session routes; static NAT and DHCP leases per VRF; CDP and VTP advertisements on the wire; IPsec tunnel mode with no GRE header, loopback tunnel sources; CDP and VTP advertisements on the wire; IPsec tunnel mode with no GRE header, loopback tunnel sources; CDP and VTP advertisements on the wire) · earlier: minor (IPsec profiles on tunnel interfaces) · earlier: minor (ninth release, 0.9.0) · minor (final consistency pass: counts measured again (252 engine commands, 2147 grammar entries across 51 modes, 85 numbered labs, 91 shortcuts, 1836 tests); object tracking, IP SLA and policy-based routing entry added) · **Target:** Cisco Packet Tracer 9.0 (as used in CCNA courses)
+> **Last reviewed:** 2026-12-19 · **Last updated:** 2026-12-19 · **Change:** minor (IKEv1 keyrings and ISAKMP profiles; transport mode falls back to tunnel mode; CDP entries age: a neighbour that stops advertising stays listed until its hold time runs out; `redistribute static` takes the routes `reverse-route` installs; `reverse-route` installs session routes; static NAT and DHCP leases per VRF; CDP and VTP advertisements on the wire; IPsec tunnel mode with no GRE header, loopback tunnel sources; CDP and VTP advertisements on the wire; IPsec tunnel mode with no GRE header, loopback tunnel sources; CDP and VTP advertisements on the wire) · earlier: minor (IPsec profiles on tunnel interfaces) · earlier: minor (ninth release, 0.9.0) · minor (final consistency pass: counts measured again (252 engine commands, 2147 grammar entries across 51 modes, 85 numbered labs, 91 shortcuts, 1836 tests); object tracking, IP SLA and policy-based routing entry added) · **Target:** Cisco Packet Tracer 9.0 (as used in CCNA courses)
 
 NetLabCraft aims at Cisco Packet Tracer parity for teaching and lab work, and at being better
 in places: real frames you can open in any packet analyser, an open lab format, agent control
@@ -61,6 +61,9 @@ in places: real frames you can open in any packet analyser, an open lab format, 
 
 ## Progress log
 
+- **2026-12-19 — ISAKMP profiles and the transport mode fall back.** `crypto keyring` and `crypto isakmp profile` with `set isakmp-profile` give an IKEv1 peer its own key and an identity to match; a transform set in `mode transport` falls back to tunnel mode when its access list protects more than traffic between the two routers.
+- **2026-12-19 — Shared IPsec tunnel protection.** `tunnel protection ipsec profile NAME shared` lets protected tunnels start from one source address; without it the second one is refused.
+- **2026-12-19 — Loopback names as tunnel sources.** `tunnel source Loopback0` works as well as the loopback's address.
 - **2026-12-19 — CDP neighbours age.** A neighbour that stops advertising (`no cdp run` or `no cdp enable` at its end) stays in `show cdp neighbors` with its remaining hold time counting down and goes when the hold time of its last advertisement runs out; a cable that goes down clears the entry at once.
 
 - **2026-12-19 — `reverse-route` routes are redistributed.** `redistribute static` under RIP, EIGRP, OSPF and BGP takes the static routes `reverse-route` installs for the sessions that are up, so a router behind the concentrator learns a client's address or the far networks of a site-to-site entry, and loses them when the session ends.

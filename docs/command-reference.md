@@ -552,9 +552,23 @@ Words may be abbreviated to any unambiguous prefix. `?` lists what can follow; T
 | `crypto ipsec profile WORD` | config | router | Define or edit the IPsec settings of a protected tunnel |
 | `no crypto ipsec profile WORD` | config | router | Delete an IPsec profile |
 | `tunnel protection ipsec profile WORD` |  | router | Protect this tunnel's packets with an IPsec profile |
+| `tunnel protection ipsec profile WORD shared` |  | router | Protect this tunnel's packets with an IPsec profile that tunnels from the same source share |
 | `no tunnel protection ipsec profile` |  | router | Send this tunnel's packets unprotected |
 | `no tunnel protection ipsec profile WORD` |  | router | Send this tunnel's packets unprotected |
 | `show crypto ipsec profile` | user, privileged | router | IPsec profiles and the tunnels they protect |
+| `crypto keyring NAME` | config | router | Define or edit a keyring of IKEv1 pre-shared keys |
+| `no crypto keyring NAME` | config | router | Delete a keyring |
+| `pre-shared-key address A.B.C.D [MASK] key KEY` |  | router | Pre-shared key for the peers in an address range |
+| `no pre-shared-key address A.B.C.D [MASK]` |  | router | Delete the key of an address range |
+| `crypto isakmp profile NAME` | config | router | Define or edit an ISAKMP profile |
+| `no crypto isakmp profile NAME` | config | router | Delete an ISAKMP profile |
+| `keyring NAME` |  | router | The keyring that holds the peers' keys |
+| `no keyring` |  | router | Use no keyring |
+| `match identity address A.B.C.D [MASK]` |  | router | Peers this profile accepts |
+| `no match identity address A.B.C.D [MASK]` |  | router | Stop accepting an address range |
+| `set isakmp-profile NAME` |  | router | Take the peer's key from an ISAKMP profile |
+| `no set isakmp-profile` |  | router | Back to the global keys |
+| `show crypto isakmp profile` | user, privileged | router | ISAKMP profiles and their keyrings |
 | `class-map [match-all\|match-any] NAME` | config | router, switch | Define or edit a traffic class |
 | `no class-map [match-all\|match-any] NAME` | config | router, switch | Delete a traffic class |
 | `policy-map NAME` | config | router, switch | Define or edit what happens to each class |

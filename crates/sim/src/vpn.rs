@@ -37,7 +37,8 @@
 //! ESP (ESP in tunnel mode, AH in transport mode over the ESP packet, RFC 4301 §4.5). A set with
 //! an integrity transform and no cipher (`esp-sha-hmac` alone) is ESP with null encryption
 //! (RFC 2410), and `mode transport` in the set protects only the payload of traffic between the
-//! two peers, with the packet's own header kept (RFC 4303 §3.1.1). Only a set with nothing real
+//! two peers, with the packet's own header kept (RFC 4303 §3.1.1); an entry whose list covers
+//! more than that negotiates tunnel mode instead (`entry_transport`). Only a set with nothing real
 //! to run (`esp-null` with no integrity, or no ESP transform at all) keeps the stand-in cipher
 //! of `netlabcraft_wire::vpn`.
 
@@ -585,10 +586,15 @@ fn local_check(d: &Device, e: &CryptoMapEntry) -> Result<(Ipv4Addr, String), Str
         return Err(VTI_TRANSPORT.to_string());
     }
     // With RSA signatures there is no key to share: the certificates stand in for it.
-    let key = match d.crypto.key_for(peer) {
+    let key = match d.crypto.entry_key(Some(e), peer)? {
         Some(k) => k.to_string(),
         None if d.crypto.policies.iter().any(|p| p.authentication == "rsa-sig") => String::new(),
-        None => return Err(format!("no ISAKMP key for peer {peer}")),
+        None => {
+            return Err(match &e.isakmp_profile {
+                Some(p) => format!("the keyring of ISAKMP profile {p} has no key for peer {peer}"),
+                None => format!("no ISAKMP key for peer {peer}"),
+            });
+        }
     };
     Ok((peer, key))
 }
@@ -629,8 +635,13 @@ fn auth_check(a: &Device, a_addr: Ipv4Addr, b: &Device, b_addr: Ipv4Addr) -> Res
     if agreed_rsa(a, b) {
         return cert_check(a, b);
     }
-    let key = a.crypto.key_for(b_addr).ok_or_else(|| format!("no ISAKMP key for peer {b_addr}"))?;
-    let theirs = b.crypto.key_for(a_addr).ok_or_else(|| format!("the peer has no ISAKMP key for {a_addr}"))?;
+    let key =
+        a.crypto.entry_key(crate::ikev2::entry_for(a, a_addr, b_addr).as_ref(), b_addr)?.ok_or_else(|| format!("no ISAKMP key for peer {b_addr}"))?;
+    let theirs = b
+        .crypto
+        .entry_key(crate::ikev2::entry_for(b, b_addr, a_addr).as_ref(), a_addr)
+        .map_err(|e| format!("the peer: {e}"))?
+        .ok_or_else(|| format!("the peer has no ISAKMP key for {a_addr}"))?;
     if theirs != key {
         return Err("the pre-shared keys differ (ISAKMP authentication failed)".into());
     }
@@ -673,8 +684,16 @@ fn quick_check(a: &Device, a_addr: Ipv4Addr, e: &CryptoMapEntry, b: &Device, b_a
     };
     let p_ts =
         pe.transform_set.as_deref().and_then(|n| b.crypto.transform_set(n)).ok_or("the peer's crypto map entry has no usable transform set")?;
-    if p_ts.transforms != ts.transforms || p_ts.transport != ts.transport {
-        return Err(format!("transform sets differ ({} here, {} at the peer)", ts.transforms.join(" "), p_ts.transforms.join(" ")));
+    let (mine_transport, theirs_transport) = (entry_transport(a, e), entry_transport(b, &pe));
+    if p_ts.transforms != ts.transforms || mine_transport != theirs_transport {
+        let mode = |t: bool| if t { " in transport mode" } else { "" };
+        return Err(format!(
+            "transform sets differ ({}{} here, {}{} at the peer)",
+            ts.transforms.join(" "),
+            mode(mine_transport),
+            p_ts.transforms.join(" "),
+            mode(theirs_transport)
+        ));
     }
     if e.pfs != pe.pfs {
         return Err(format!(
@@ -802,8 +821,8 @@ fn ah_child_transform(integ: Integ, mode: u16) -> (u8, Transform) {
 /// The protocols and transforms quick mode proposes for a transform set (RFC 2407 §4.4.3,
 /// §4.4.4 and §4.5): AH for a set of AH transforms only, ESP otherwise, and for a set with both
 /// the two together under one proposal number (§4.2: logically ANDed), AH first.
-fn child_proposals(ts: Option<&netlabcraft_model::vpn::TransformSet>, pfs: Option<u16>) -> Vec<(u8, Transform)> {
-    let mut out = child_proposals_plain(ts);
+fn child_proposals(ts: Option<&netlabcraft_model::vpn::TransformSet>, pfs: Option<u16>, transport: bool) -> Vec<(u8, Transform)> {
+    let mut out = child_proposals_plain(ts, transport);
     if let Some(group) = pfs {
         // The group description attribute (RFC 2407 §4.5) says quick mode carries a key exchange.
         for (_, t) in &mut out {
@@ -813,8 +832,8 @@ fn child_proposals(ts: Option<&netlabcraft_model::vpn::TransformSet>, pfs: Optio
     out
 }
 
-fn child_proposals_plain(ts: Option<&netlabcraft_model::vpn::TransformSet>) -> Vec<(u8, Transform)> {
-    let mode = if ts.is_some_and(|t| t.transport) { 2 } else { 1 };
+fn child_proposals_plain(ts: Option<&netlabcraft_model::vpn::TransformSet>, transport: bool) -> Vec<(u8, Transform)> {
+    let mode = if transport { 2 } else { 1 };
     if let Some(integ) = ts.and_then(ah_integ) {
         return vec![ah_child_transform(integ, mode)];
     }
@@ -822,14 +841,14 @@ fn child_proposals_plain(ts: Option<&netlabcraft_model::vpn::TransformSet>) -> V
     if let Some(integ) = ts.and_then(bundle_ah) {
         out.push(ah_child_transform(integ, mode));
     }
-    out.push((ike::PROTO_ESP, esp_transform(ts)));
+    out.push((ike::PROTO_ESP, esp_transform(ts, transport)));
     out
 }
 
 /// The proposals of a quick-mode message with this router's SPIs: one per protocol, all with
 /// the same proposal number.
-fn child_offer(v1: &V1State, ts: Option<&netlabcraft_model::vpn::TransformSet>) -> Vec<Proposal> {
-    child_proposals(ts, Some(v1.pfs).filter(|g| *g != 0))
+fn child_offer(v1: &V1State, ts: Option<&netlabcraft_model::vpn::TransformSet>, transport: bool) -> Vec<Proposal> {
+    child_proposals(ts, Some(v1.pfs).filter(|g| *g != 0), transport)
         .into_iter()
         .map(|(protocol, transform)| {
             let spi = if protocol == ike::PROTO_AH && v1.ah_integ.is_some() { v1.ah_spi_mine } else { v1.spi_mine };
@@ -862,13 +881,30 @@ pub(crate) fn null_only(ts: &netlabcraft_model::vpn::TransformSet) -> bool {
     words.contains(&"esp-null") && !words.iter().any(|w| ["esp-sha-hmac", "esp-sha256-hmac", "esp-md5-hmac"].contains(w) || ah_word(w).is_some())
 }
 
-/// Whether a crypto map entry protects only the payload (`mode transport` in its transform set).
-pub(crate) fn entry_transport(d: &Device, e: &CryptoMapEntry) -> bool {
-    !e.vti && set_says_transport(d, e)
+/// Whether a crypto map entry protects only the payload: its transform set says `mode
+/// transport` and what its access list protects is traffic between this router and its peer.
+/// When the list covers any other traffic the negotiation falls back to tunnel mode (a
+/// transport-mode proposal has the two peers' addresses as its proxy identities and nothing
+/// else): the proposals, the notifications and the packets all read the mode from here.
+pub fn entry_transport(d: &Device, e: &CryptoMapEntry) -> bool {
+    !e.vti && set_says_transport(d, e) && (e.gre_ends.is_some() || acl_only_between_peers(d, e))
+}
+
+/// Whether every line of the entry's access list that permits traffic goes from one of this
+/// router's addresses to the peer, host to host (a list the entry lacks counts as yes, so a
+/// missing list is reported as what it is, not as a mode).
+fn acl_only_between_peers(d: &Device, e: &CryptoMapEntry) -> bool {
+    let (Some(name), Some(peer)) = (e.acl.as_deref(), e.peer) else { return true };
+    let Some(acl) = d.acls.iter().find(|a| a.name == name) else { return true };
+    let own: Vec<Ipv4Addr> = crate::l3_ifaces(d).iter().map(|i| i.net.addr).collect();
+    acl.entries
+        .iter()
+        .filter(|x| x.permit)
+        .all(|x| x.src.wildcard.is_unspecified() && x.dst.wildcard.is_unspecified() && x.dst.addr == peer && own.contains(&x.src.addr))
 }
 
 /// Whether the entry's transform set says `mode transport`, whatever the entry is for.
-pub(crate) fn set_says_transport(d: &Device, e: &CryptoMapEntry) -> bool {
+pub fn set_says_transport(d: &Device, e: &CryptoMapEntry) -> bool {
     e.transform_set.as_deref().and_then(|n| d.crypto.transform_set(n)).is_some_and(|t| t.transport)
 }
 
@@ -881,7 +917,7 @@ pub fn peer_uses_transport(d: &Device, peer: Ipv4Addr) -> bool {
 }
 
 /// ESP transform from a transform set (RFC 2407 §4.4.4 and §4.5).
-fn esp_transform(ts: Option<&netlabcraft_model::vpn::TransformSet>) -> Transform {
+fn esp_transform(ts: Option<&netlabcraft_model::vpn::TransformSet>, transport: bool) -> Transform {
     let has = |w: &str| ts.is_some_and(|t| t.transforms.iter().any(|x| x.split_whitespace().next() == Some(w)));
     let bits: u16 = ts.and_then(|t| t.transforms.iter().find_map(|x| x.strip_prefix("esp-aes ").and_then(|b| b.parse().ok()))).unwrap_or(128);
     let id = if has("esp-aes") {
@@ -893,7 +929,7 @@ fn esp_transform(ts: Option<&netlabcraft_model::vpn::TransformSet>) -> Transform
     } else {
         2
     };
-    let mut attrs = vec![(1, 1), (2, 3_600), (4, if ts.is_some_and(|t| t.transport) { 2 } else { 1 })];
+    let mut attrs = vec![(1, 1), (2, 3_600), (4, if transport { 2 } else { 1 })];
     if has("esp-sha-hmac") {
         attrs.push((5, 2));
     } else if has("esp-sha256-hmac") {
@@ -1389,6 +1425,7 @@ impl Sim {
     ) {
         let qm_id = u32::from_be_bytes(ike::filler(&[seed, &b"qm"[..]].concat(), 4).try_into().unwrap_or([0, 0, 0, 1])) | 1;
         let ts = my_entry.as_ref().and_then(|e| e.transform_set.as_deref()).and_then(|n| d.crypto.transform_set(n));
+        let transport = my_entry.as_ref().is_some_and(|e| entry_transport(d, e));
         v1.spi_mine = fresh_spi(&[seed, b"spi-i"].concat());
         v1.esp_suite = ts.and_then(esp_suite);
         v1.ah_integ = ts.and_then(bundle_ah);
@@ -1396,7 +1433,7 @@ impl Sim {
         v1.qm_ni = ike::filler(&[seed, b"qm-ni"].concat(), 16);
         v1.start_qm(qm_id);
         let ke = v1.make_qm_ke(my_entry.as_ref().and_then(|e| e.pfs), &[seed, b"qm-i"].concat());
-        let mut rest = vec![Payload::Sa(child_offer(&v1, ts)), Payload::Nonce(v1.qm_ni.clone())];
+        let mut rest = vec![Payload::Sa(child_offer(&v1, ts, transport)), Payload::Nonce(v1.qm_ni.clone())];
         if let Some(ke) = ke {
             v1.qm_ke_i.clone_from(&ke);
             rest.push(Payload::Ke(ke));
@@ -1470,9 +1507,9 @@ impl Sim {
         let now = self.now;
         let clock = self.clock(d.id).0;
         let cur = self.state.get(&d.id).and_then(|s| s.ipsec.get(&peer)).cloned().unwrap_or_default();
-        let my_key = d.crypto.key_for(peer).unwrap_or_default().to_string();
         // The crypto map entry towards this peer, on the interface it reached.
         let my_entry = crate::ikev2::entry_for(d, local, peer);
+        let my_key = d.crypto.entry_key(my_entry.as_ref(), peer).ok().flatten().unwrap_or_default().to_string();
         if m.exchange == ike::EXCH_INFO {
             let what = m.notify().map_or("notification", ike::notify_name);
             if cur.phase == IkePhase::Established || cur.icookie != m.icookie {
@@ -1495,6 +1532,12 @@ impl Sim {
         let refuse = |m: &Isakmp, rcookie: [u8; 8], kind: u16| {
             Isakmp::clear(m.icookie, rcookie, ike::EXCH_INFO, 1, vec![Payload::Notify { protocol: ike::PROTO_ISAKMP, kind, spi: Vec::new() }])
         };
+        // An entry with `set isakmp-profile` accepts only the peers the profile matches.
+        if let Err(why) = d.crypto.entry_key(my_entry.as_ref(), peer) {
+            self.ike_fail(d, peer, format!("{why}; refused"));
+            self.ike_send(t, d, local, peer, &refuse(&m, m.rcookie, ike::AUTHENTICATION_FAILED));
+            return Ok(());
+        }
         if m.exchange == ike::EXCH_MAIN && m.rcookie == [0; 8] {
             return self.ike_main1(t, d, local, peer, &m, &my_entry, other);
         }
@@ -1682,6 +1725,7 @@ impl Sim {
                 };
                 let offer = list.iter().find_map(|p| if let Payload::Sa(v) = p { Some(v.clone()) } else { None });
                 let ts = my_entry.as_ref().and_then(|e| e.transform_set.as_deref()).and_then(|n| d.crypto.transform_set(n));
+                let transport = my_entry.as_ref().is_some_and(|e| entry_transport(d, e));
                 let my_pfs = my_entry.as_ref().and_then(|e| e.pfs);
                 let offered_pfs = offer
                     .as_ref()
@@ -1690,7 +1734,7 @@ impl Sim {
                     .and_then(|t| t.attrs.iter().find(|(k, _)| *k == 3).map(|(_, v)| *v));
                 // The transforms are compared with the group the peer names, so that a
                 // difference in the group alone is reported as one.
-                let mine = child_proposals(ts, offered_pfs);
+                let mine = child_proposals(ts, offered_pfs, transport);
                 let verdict = match (&my_entry, &offer) {
                     (None, _) => Err(format!("no crypto map entry here for {peer}")),
                     (_, None) => Err("quick mode message 1 carries no IPsec proposal".to_string()),
@@ -1737,7 +1781,7 @@ impl Sim {
                     }
                     v1.qm_ke_i = ke_i;
                 }
-                let mut rest = vec![Payload::Sa(child_offer(&v1, ts)), Payload::Nonce(v1.qm_nr.clone())];
+                let mut rest = vec![Payload::Sa(child_offer(&v1, ts, transport)), Payload::Nonce(v1.qm_nr.clone())];
                 if let Some(ke) = ke_r {
                     v1.qm_ke_r.clone_from(&ke);
                     rest.push(Payload::Ke(ke));

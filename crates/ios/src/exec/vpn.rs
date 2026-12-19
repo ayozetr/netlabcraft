@@ -5,8 +5,8 @@ use std::net::Ipv4Addr;
 
 use netlabcraft_core::{Ipv4Net, parse_ip};
 use netlabcraft_model::vpn::{
-    ClientGroup, CryptoMapEntry, IpsecProfile, IsakmpPolicy, LocalPool, MAX_CRYPTO, MAX_CRYPTO_TEXT, MAX_POOL_ADDRESSES, TransformSet, TunnelSource,
-    tunnel_number,
+    ClientGroup, CryptoMapEntry, IpsecProfile, IsakmpPolicy, IsakmpProfile, Keyring, LocalPool, MAX_CRYPTO, MAX_CRYPTO_TEXT, MAX_POOL_ADDRESSES,
+    TransformSet, TunnelSource, tunnel_number,
 };
 use netlabcraft_model::{DeviceKind, MAX_DESCRIPTION, ifname};
 
@@ -30,6 +30,19 @@ fn name_ok(text: &str) -> Result<String, String> {
         return Err(format!("% Give a name of 1-{MAX_CRYPTO_TEXT} printable characters"));
     }
     Ok(text.to_string())
+}
+
+/// Why tunnel `n` cannot be protected from `src`: another protected tunnel starts from the same
+/// source and the two do not both say `shared` (one IPsec SA database cannot tell them apart).
+fn source_clash(d: &netlabcraft_model::Device, n: u32, src: Option<&TunnelSource>, shared: bool) -> Result<(), String> {
+    let Some(src) = src else { return Ok(()) };
+    match d.tunnels.iter().find(|t| t.number != n && t.protection.is_some() && t.source.as_ref() == Some(src) && !(shared && t.protection_shared)) {
+        Some(other) => Err(format!(
+            "% Tunnel{} is already protected from the same tunnel source: give `shared` to every protected tunnel that starts there",
+            other.number
+        )),
+        None => Ok(()),
+    }
 }
 
 /// `interface Tunnel N`.
@@ -128,6 +141,34 @@ pub(super) fn current_profile<'a>(c: &'a mut Ctx) -> Result<&'a mut IpsecProfile
     c.dm()?.crypto.profiles.iter_mut().find(|p| p.name == name).ok_or_else(|| "% The IPsec profile was deleted".to_string())
 }
 
+/// The current keyring (keyring mode).
+fn current_keyring<'a>(c: &'a mut Ctx) -> Result<&'a mut Keyring, String> {
+    let Mode::Keyring(name) = c.cli.mode.clone() else { return Err("% Not in keyring mode".into()) };
+    c.dm()?.crypto.keyrings.iter_mut().find(|k| k.name == name).ok_or_else(|| "% The keyring was deleted".to_string())
+}
+
+/// The current ISAKMP profile (ISAKMP profile mode).
+fn current_isakmp_profile<'a>(c: &'a mut Ctx) -> Result<&'a mut IsakmpProfile, String> {
+    let Mode::IsakmpProfile(name) = c.cli.mode.clone() else { return Err("% Not in ISAKMP profile mode".into()) };
+    c.dm()?.crypto.isakmp_profiles.iter_mut().find(|p| p.name == name).ok_or_else(|| "% The ISAKMP profile was deleted".to_string())
+}
+
+/// `A.B.C.D [MASK]` as (address, mask): the mask is a host mask when left out and must be a
+/// run of ones followed by zeros.
+fn range_words(words: &[&str]) -> Result<(Ipv4Addr, Ipv4Addr), String> {
+    let addr = |w: &&str| parse_ip(w).map_err(|e| format!("% {e}"));
+    let (a, m) = match words {
+        [a] => (addr(a)?, Ipv4Addr::BROADCAST),
+        [a, m] => (addr(a)?, addr(m)?),
+        _ => return Err("% Give an address and, optionally, a mask".into()),
+    };
+    let bits = u32::from(m);
+    if bits.leading_ones() + bits.trailing_zeros() != 32 {
+        return Err("% The mask must be ones followed by zeros".into());
+    }
+    Ok((a, m))
+}
+
 /// A new crypto map or dynamic map entry, empty.
 fn new_entry(map: &str, seq: u32, template: bool, dynamic_ref: Option<String>) -> CryptoMapEntry {
     CryptoMapEntry {
@@ -137,6 +178,7 @@ fn new_entry(map: &str, seq: u32, template: bool, dynamic_ref: Option<String>) -
         transform_set: None,
         acl: None,
         ikev2_profile: None,
+        isakmp_profile: None,
         lifetime: Default::default(),
         template,
         dynamic_ref,
@@ -198,12 +240,23 @@ pub(super) fn command(c: &mut Ctx, id: Id, args: &[String]) -> R {
                 TunnelSource::Address(a)
             } else if tunnel_number(text).is_some() {
                 return Err("% A tunnel cannot start from another tunnel".into());
+            } else if let Some(l) = super::routing::loopback(text) {
+                let d = c.d()?;
+                if !d.loopbacks.iter().any(|x| x.number == l) {
+                    return Err(format!("% {} has no interface Loopback{l}", d.name));
+                }
+                TunnelSource::Interface(format!("Loopback{l}"))
             } else {
                 let parsed = ifname::parse(text).ok_or_else(|| format!("% `{text}` is neither an interface nor an address"))?;
                 let d = c.d()?;
                 d.port_index(&parsed.port_name()).ok_or_else(|| format!("% {} has no interface {}", d.name, parsed.port_name()))?;
                 TunnelSource::Interface(parsed.to_string())
             };
+            let (protected, shared) =
+                c.d()?.tunnels.iter().find(|t| t.number == n).map_or((false, false), |t| (t.protection.is_some(), t.protection_shared));
+            if protected {
+                source_clash(c.d()?, n, Some(&src), shared)?;
+            }
             c.dm()?.tunnel_mut(n).ok_or("% Too many tunnel interfaces")?.source = Some(src);
             Ok(String::new())
         }
@@ -687,16 +740,135 @@ pub(super) fn command(c: &mut Ctx, id: Id, args: &[String]) -> R {
             crypto.profiles.retain(|p| p.name != name);
             if crypto.profiles.len() == before { Err(format!("% There is no IPsec profile {name}")) } else { Ok(String::new()) }
         }
-        Id::TunnelProtection | Id::NoTunnelProtection => {
+        Id::TunnelProtection | Id::TunnelProtectionShared | Id::NoTunnelProtection => {
             let Mode::Tunnel(n) = c.cli.mode else { return Err("% Not in a tunnel interface".into()) };
-            let name = if id == Id::TunnelProtection { Some(name_ok(arg(0))?) } else { None };
+            let shared = id == Id::TunnelProtectionShared;
+            let name = if id == Id::NoTunnelProtection { None } else { Some(name_ok(arg(0))?) };
+            if name.is_some() {
+                let src = c.d()?.tunnels.iter().find(|t| t.number == n).and_then(|t| t.source.clone());
+                source_clash(c.d()?, n, src.as_ref(), shared)?;
+            }
             let note = match &name {
                 Some(p) if c.d()?.crypto.profile(p).is_none() => format!("Note: IPsec profile {p} does not exist yet (`crypto ipsec profile`)"),
                 _ => String::new(),
             };
-            c.dm()?.tunnel_mut(n).ok_or("% Too many tunnel interfaces")?.protection = name;
+            let tun = c.dm()?.tunnel_mut(n).ok_or("% Too many tunnel interfaces")?;
+            tun.protection = name;
+            tun.protection_shared = shared;
             Ok(note)
         }
+        Id::CryptoKeyring => {
+            let name = name_ok(arg(0))?;
+            let crypto = &mut c.dm()?.crypto;
+            if crypto.keyring(&name).is_none() {
+                if crypto.keyrings.len() >= MAX_CRYPTO {
+                    return Err(format!("% At most {MAX_CRYPTO} keyrings"));
+                }
+                crypto.keyrings.push(Keyring::new(&name));
+            }
+            c.cli.mode = Mode::Keyring(name);
+            Ok(String::new())
+        }
+        Id::NoCryptoKeyring => {
+            let name = arg(0).to_string();
+            let crypto = &mut c.dm()?.crypto;
+            let before = crypto.keyrings.len();
+            crypto.keyrings.retain(|k| k.name != name);
+            if crypto.keyrings.len() == before { Err(format!("% There is no keyring {name}")) } else { Ok(String::new()) }
+        }
+        Id::KeyringKey => {
+            let words: Vec<&str> = arg(0).split_whitespace().collect();
+            let usage = "% Usage: pre-shared-key address A.B.C.D [MASK] key KEY";
+            let at = words.iter().position(|w| w.eq_ignore_ascii_case("key")).ok_or(usage)?;
+            let (addr, mask) = range_words(words.get(..at).unwrap_or(&[]))?;
+            let key = match words.get(at + 1..) {
+                Some([k]) => *k,
+                _ => return Err(format!("{usage} (one word, no spaces)")),
+            };
+            if key.chars().count() > MAX_CRYPTO_TEXT {
+                return Err(format!("% Keys are at most {MAX_CRYPTO_TEXT} characters"));
+            }
+            let ring = current_keyring(c)?;
+            if let Some(k) = ring.keys.iter_mut().find(|(a, m, _)| *a == addr && *m == mask) {
+                k.2 = key.to_string();
+            } else {
+                if ring.keys.len() >= MAX_CRYPTO {
+                    return Err(format!("% At most {MAX_CRYPTO} keys"));
+                }
+                ring.keys.push((addr, mask, key.to_string()));
+            }
+            Ok(String::new())
+        }
+        Id::NoKeyringKey => {
+            let words: Vec<&str> = arg(0).split_whitespace().collect();
+            let (addr, mask) = range_words(&words)?;
+            let ring = current_keyring(c)?;
+            let before = ring.keys.len();
+            ring.keys.retain(|(a, m, _)| !(*a == addr && *m == mask));
+            if ring.keys.len() == before { Err(format!("% The keyring has no key for {addr}")) } else { Ok(String::new()) }
+        }
+        Id::IsakmpProfileEnter => {
+            let name = name_ok(arg(0))?;
+            let crypto = &mut c.dm()?.crypto;
+            if crypto.isakmp_profile(&name).is_none() {
+                if crypto.isakmp_profiles.len() >= MAX_CRYPTO {
+                    return Err(format!("% At most {MAX_CRYPTO} ISAKMP profiles"));
+                }
+                crypto.isakmp_profiles.push(IsakmpProfile::new(&name));
+            }
+            c.cli.mode = Mode::IsakmpProfile(name);
+            Ok(String::new())
+        }
+        Id::NoIsakmpProfile => {
+            let name = arg(0).to_string();
+            let crypto = &mut c.dm()?.crypto;
+            let before = crypto.isakmp_profiles.len();
+            crypto.isakmp_profiles.retain(|p| p.name != name);
+            if crypto.isakmp_profiles.len() == before { Err(format!("% There is no ISAKMP profile {name}")) } else { Ok(String::new()) }
+        }
+        Id::IsakmpProfileKeyring | Id::NoIsakmpProfileKeyring => {
+            let name = if id == Id::IsakmpProfileKeyring { Some(name_ok(arg(0))?) } else { None };
+            let note = match &name {
+                Some(k) if c.d()?.crypto.keyring(k).is_none() => format!("Note: keyring {k} does not exist yet (`crypto keyring`)"),
+                _ => String::new(),
+            };
+            current_isakmp_profile(c)?.keyring = name;
+            Ok(note)
+        }
+        Id::IsakmpProfileMatch | Id::NoIsakmpProfileMatch => {
+            let words: Vec<&str> = arg(0).split_whitespace().collect();
+            let range = range_words(&words)?;
+            let prof = current_isakmp_profile(c)?;
+            if id == Id::IsakmpProfileMatch {
+                if !prof.remote.contains(&range) {
+                    if prof.remote.len() >= MAX_CRYPTO {
+                        return Err(format!("% At most {MAX_CRYPTO} identities"));
+                    }
+                    prof.remote.push(range);
+                }
+                Ok(String::new())
+            } else {
+                let before = prof.remote.len();
+                prof.remote.retain(|r| *r != range);
+                if prof.remote.len() == before { Err("% The profile does not match that address".to_string()) } else { Ok(String::new()) }
+            }
+        }
+        Id::CryptoSetIsakmpProfile | Id::NoCryptoSetIsakmpProfile => {
+            let name = if id == Id::CryptoSetIsakmpProfile { Some(name_ok(arg(0))?) } else { None };
+            let note = match &name {
+                Some(p) if c.d()?.crypto.isakmp_profile(p).is_none() => {
+                    format!("Note: ISAKMP profile {p} does not exist yet (`crypto isakmp profile`)")
+                }
+                _ => String::new(),
+            };
+            if in_profile(c) {
+                current_profile(c)?.isakmp_profile = name;
+            } else {
+                map_entry(c)?.isakmp_profile = name;
+            }
+            Ok(note)
+        }
+        Id::ShowCryptoIsakmpProfile => Ok(render::isakmp_profiles(c.d()?)),
         Id::ShowCryptoIpsecProfile => Ok(render::ipsec_profiles(c.d()?)),
         Id::ShowCryptoIsakmpSa => Ok(render::crypto_isakmp_sa(c.sim, c.d()?)),
         Id::ShowCryptoIpsecSa => Ok(render::crypto_ipsec_sa(c.sim, c.d()?)),

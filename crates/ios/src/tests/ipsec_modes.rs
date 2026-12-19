@@ -115,28 +115,45 @@ fn count_after(text: &str, what: &str) -> u64 {
 }
 
 #[test]
-fn transport_mode_drops_traffic_that_is_not_between_the_peers_and_modes_must_agree() {
+fn transport_mode_falls_back_to_tunnel_mode_for_other_traffic_and_modes_must_agree() {
     for v2 in [false, true] {
-        // Site traffic through a transport set: the association comes up, the packets are dropped.
-        let (mut lab, r1, _isp, r2, a) = two_sites();
+        // A transport-mode set whose access list covers the sites' networks: the negotiation falls
+        // back to tunnel mode, on both ends, and the site traffic passes.
+        let (mut lab, r1, isp, r2, a) = two_sites();
         lab.run(r1, &config(v2, LAN1, "198.51.100.1", "esp-aes esp-sha-hmac", "mode transport\n"));
         lab.run(r2, &config(v2, LAN2, "203.0.113.1", "esp-aes esp-sha-hmac", "mode transport\n"));
         lab.sim.clear_trace();
-        assert!(ping_settled(&mut lab, a, "192.168.2.10").contains(" 0 answered"), "v2={v2}");
-        assert!(
-            lab.sim
-                .trace()
-                .iter()
-                .any(|e| e.dropped.as_deref().is_some_and(|d| d.contains("transport mode protects only traffic between this router"))),
-            "v2={v2}"
-        );
-        // One end says transport and the other tunnel: no association.
-        let (mut lab, r1, _isp, r2, a) = two_sites();
-        lab.run(r1, &config(v2, LAN1, "198.51.100.1", "esp-aes esp-sha-hmac", "mode transport\n"));
-        lab.run(r2, &config(v2, LAN2, "203.0.113.1", "esp-aes esp-sha-hmac", ""));
-        assert!(ping_settled(&mut lab, a, "192.168.2.10").contains(" 0 answered"), "v2={v2}");
+        let ping = ping_settled(&mut lab, a, "192.168.2.10");
+        assert!(ping.contains("4 answered"), "v2={v2}: {ping}");
+        for r in [r1, r2] {
+            let sa = lab.run(r, "show crypto ipsec sa");
+            assert!(sa.contains("Mode: tunnel") && !sa.contains("Mode: transport"), "v2={v2}: {sa}");
+            let map = lab.run(r, "show crypto map");
+            assert!(map.contains("falls back to tunnel mode"), "v2={v2}: {map}");
+        }
+        // The packets on the ISP's links are ESP between the public addresses and no ICMP shows.
+        assert!(lab.sim.trace().iter().any(|e| e.to.device == isp && e.summary.starts_with("ESP SPI")), "v2={v2}");
+        assert!(lab.sim.trace().iter().filter(|e| e.to.device == isp).all(|e| !e.summary.starts_with("ICMP")), "v2={v2}");
+        // Between the peers themselves the same set stays in transport mode (see the test above).
+        let (mut lab, r1, _isp, r2, _a) = two_sites();
+        lab.run(r1, &config(v2, HOSTS1, "198.51.100.1", "esp-aes esp-sha-hmac", "mode transport\n"));
+        lab.run(r2, &config(v2, HOSTS2, "203.0.113.1", "esp-aes esp-sha-hmac", "mode transport\n"));
+        assert!(ping_settled(&mut lab, r1, "198.51.100.1").contains("100% answered"), "v2={v2}");
+        assert!(lab.run(r1, "show crypto ipsec sa").contains("Mode: transport"), "v2={v2}");
+        assert!(!lab.run(r1, "show crypto map").contains("falls back"), "v2={v2}");
+        // One end says transport and the other tunnel (both lists are between the peers): no association.
+        let (mut lab, r1, _isp, r2, _a) = two_sites();
+        lab.run(r1, &config(v2, HOSTS1, "198.51.100.1", "esp-aes esp-sha-hmac", "mode transport\n"));
+        lab.run(r2, &config(v2, HOSTS2, "203.0.113.1", "esp-aes esp-sha-hmac", ""));
+        let ping = ping_settled(&mut lab, r1, "198.51.100.1");
+        assert!(!ping.contains("100% answered"), "v2={v2}: {ping}");
         let sa = if v2 { lab.run(r1, "show crypto ikev2 sa") + &lab.run(r2, "show crypto ikev2 sa") } else { lab.run(r1, "show crypto isakmp sa") };
         assert!(sa.contains("transform sets differ") || sa.contains("another mode"), "v2={v2}: {sa}");
+        // One end whose list covers more than the peers falls back, the other stays in transport mode: they differ.
+        let (mut lab, r1, _isp, r2, a) = two_sites();
+        lab.run(r1, &config(v2, LAN1, "198.51.100.1", "esp-aes esp-sha-hmac", "mode transport\n"));
+        lab.run(r2, &config(v2, HOSTS2, "203.0.113.1", "esp-aes esp-sha-hmac", "mode transport\n"));
+        assert!(ping_settled(&mut lab, a, "192.168.2.10").contains(" 0 answered"), "v2={v2}");
     }
 }
 

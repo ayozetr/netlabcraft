@@ -57,6 +57,10 @@ impl Modes {
     pub const TRANSFORM: Modes = Modes(1 << 23);
     /// `crypto ipsec profile NAME`.
     pub const IPSEC_PROFILE: Modes = Modes(1 << 90);
+    /// `crypto isakmp profile NAME`.
+    pub const ISAKMP_PROFILE: Modes = Modes(1 << 91);
+    /// `crypto keyring NAME`.
+    pub const KEYRING: Modes = Modes(1 << 92);
     /// `interface Loopback N`.
     pub const LOOPBACK: Modes = Modes(1 << 24);
     /// `class-map [match-all|match-any] NAME`.
@@ -165,6 +169,8 @@ impl Modes {
             | (1 << 61)
             | (1 << 62)
             | (1 << 90)
+            | (1 << 91)
+            | (1 << 92)
             | (1 << 36),
     );
     pub const BOTH: Modes = Modes(192);
@@ -1673,6 +1679,20 @@ pub enum Id {
     ShowRpf,
     ShowAuthSessions,
     ShowAuthSessionsInterface,
+    TunnelProtectionShared,
+    CryptoKeyring,
+    NoCryptoKeyring,
+    KeyringKey,
+    NoKeyringKey,
+    IsakmpProfileEnter,
+    NoIsakmpProfile,
+    IsakmpProfileKeyring,
+    NoIsakmpProfileKeyring,
+    IsakmpProfileMatch,
+    NoIsakmpProfileMatch,
+    CryptoSetIsakmpProfile,
+    NoCryptoSetIsakmpProfile,
+    ShowCryptoIsakmpProfile,
 }
 
 use Tok::{Arg, K, Rest};
@@ -1724,7 +1744,14 @@ const BOTH_FW: Modes = Modes::BOTH.or(Modes::FIREWALL);
 const FW: Modes = Modes::FIREWALL;
 /// The site-to-site VPN sub-modes.
 const VRF_IFACES: Modes = Modes::IF.or(Modes::SUBIF).or(Modes::SVI).or(Modes::LOOPBACK);
-const VPN_MODES: Modes = Modes::TUNNEL.or(Modes::ISAKMP).or(Modes::CRYPTO_MAP).or(Modes::TRANSFORM).or(Modes::CLIENT_GROUP).or(Modes::IPSEC_PROFILE);
+const VPN_MODES: Modes = Modes::TUNNEL
+    .or(Modes::ISAKMP)
+    .or(Modes::CRYPTO_MAP)
+    .or(Modes::TRANSFORM)
+    .or(Modes::CLIENT_GROUP)
+    .or(Modes::IPSEC_PROFILE)
+    .or(Modes::ISAKMP_PROFILE)
+    .or(Modes::KEYRING);
 /// The commands a crypto map entry and an IPsec profile share.
 const MAP_OR_PROFILE: Modes = Modes::CRYPTO_MAP.or(Modes::IPSEC_PROFILE);
 /// The QoS sub-modes.
@@ -2559,6 +2586,13 @@ pub static SPECS: &[Spec] = &[
         "Protect this tunnel's packets with an IPsec profile"
     ),
     spec!(
+        TunnelProtectionShared,
+        Modes::TUNNEL,
+        Modes::ROUTER,
+        [K("tunnel"), K("protection"), K("ipsec"), K("profile"), Arg("WORD"), K("shared")],
+        "Protect this tunnel's packets with an IPsec profile that tunnels from the same source share"
+    ),
+    spec!(
         NoTunnelProtection,
         Modes::TUNNEL,
         Modes::ROUTER,
@@ -2579,6 +2613,55 @@ pub static SPECS: &[Spec] = &[
         [K("show"), K("crypto"), K("ipsec"), K("profile")],
         "IPsec profiles and the tunnels they protect"
     ),
+    spec!(CryptoKeyring, Modes::CONFIG, Modes::ROUTER, [K("crypto"), K("keyring"), Arg("NAME")], "Define or edit a keyring of IKEv1 pre-shared keys"),
+    spec!(NoCryptoKeyring, Modes::CONFIG, Modes::ROUTER, [K("no"), K("crypto"), K("keyring"), Arg("NAME")], "Delete a keyring"),
+    spec!(
+        KeyringKey,
+        Modes::KEYRING,
+        Modes::ROUTER,
+        [K("pre-shared-key"), K("address"), Rest("A.B.C.D [MASK] key KEY")],
+        "Pre-shared key for the peers in an address range"
+    ),
+    spec!(
+        NoKeyringKey,
+        Modes::KEYRING,
+        Modes::ROUTER,
+        [K("no"), K("pre-shared-key"), K("address"), Rest("A.B.C.D [MASK]")],
+        "Delete the key of an address range"
+    ),
+    spec!(
+        IsakmpProfileEnter,
+        Modes::CONFIG,
+        Modes::ROUTER,
+        [K("crypto"), K("isakmp"), K("profile"), Arg("NAME")],
+        "Define or edit an ISAKMP profile"
+    ),
+    spec!(NoIsakmpProfile, Modes::CONFIG, Modes::ROUTER, [K("no"), K("crypto"), K("isakmp"), K("profile"), Arg("NAME")], "Delete an ISAKMP profile"),
+    spec!(IsakmpProfileKeyring, Modes::ISAKMP_PROFILE, Modes::ROUTER, [K("keyring"), Arg("NAME")], "The keyring that holds the peers' keys"),
+    spec!(NoIsakmpProfileKeyring, Modes::ISAKMP_PROFILE, Modes::ROUTER, [K("no"), K("keyring")], "Use no keyring"),
+    spec!(
+        IsakmpProfileMatch,
+        Modes::ISAKMP_PROFILE,
+        Modes::ROUTER,
+        [K("match"), K("identity"), K("address"), Rest("A.B.C.D [MASK]")],
+        "Peers this profile accepts"
+    ),
+    spec!(
+        NoIsakmpProfileMatch,
+        Modes::ISAKMP_PROFILE,
+        Modes::ROUTER,
+        [K("no"), K("match"), K("identity"), K("address"), Rest("A.B.C.D [MASK]")],
+        "Stop accepting an address range"
+    ),
+    spec!(
+        CryptoSetIsakmpProfile,
+        MAP_OR_PROFILE,
+        Modes::ROUTER,
+        [K("set"), K("isakmp-profile"), Arg("NAME")],
+        "Take the peer's key from an ISAKMP profile"
+    ),
+    spec!(NoCryptoSetIsakmpProfile, MAP_OR_PROFILE, Modes::ROUTER, [K("no"), K("set"), K("isakmp-profile")], "Back to the global keys"),
+    spec!(ShowCryptoIsakmpProfile, EXECS, Modes::ROUTER, [K("show"), K("crypto"), K("isakmp"), K("profile")], "ISAKMP profiles and their keyrings"),
     // ---- QoS ----
     spec!(ClassMap, Modes::CONFIG, Modes::BOTH, [K("class-map"), Rest("[match-all|match-any] NAME")], "Define or edit a traffic class"),
     spec!(NoClassMap, Modes::CONFIG, Modes::BOTH, [K("no"), K("class-map"), Rest("[match-all|match-any] NAME")], "Delete a traffic class"),
@@ -8803,6 +8886,8 @@ mod tests {
                 Modes::ISAKMP,
                 Modes::CRYPTO_MAP,
                 Modes::IPSEC_PROFILE,
+                Modes::ISAKMP_PROFILE,
+                Modes::KEYRING,
                 Modes::TRANSFORM,
                 Modes::CLASS_MAP,
                 Modes::POLICY_MAP,
