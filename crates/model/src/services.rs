@@ -151,6 +151,18 @@ pub struct Aaa {
     /// What each user may be given by TACACS+ authorization: a privilege level and commands to refuse.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub profiles: Vec<AaaProfile>,
+    /// The VLAN the server puts a user in when it accepts the login (RFC 2868 tunnel attributes in
+    /// the Access-Accept): the user's name (for a MAC-address login, the address as 12 lowercase
+    /// hex digits) and the VLAN number.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vlans: Vec<(String, u16)>,
+}
+
+impl Aaa {
+    /// The VLAN `user` is assigned, if the server names one.
+    pub fn vlan_of(&self, user: &str) -> Option<u16> {
+        self.vlans.iter().find(|(u, _)| u == user).map(|(_, v)| *v).filter(|v| (1..=4094).contains(v))
+    }
 }
 
 /// A user's authorization: the privilege level the server grants at login (1 when the user has no

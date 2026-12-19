@@ -8,7 +8,7 @@
   and read the group on both ends.
 - Make the two ends disagree about PFS, read the refusal and which router says it, and repair it.
 - Switch the transform set to `mode transport`, and see why it protects only traffic between the
-  two routers themselves, not the LANs behind them.
+  two routers themselves: for the LANs behind them the negotiation falls back to tunnel mode.
 
 ## Topology
 
@@ -210,6 +210,7 @@ R1# show crypto ipsec sa
 `mode transport` leaves the packet's own IP header in place and protects only its payload. It is
 meant for traffic between the two peers themselves (a management session, a GRE tunnel), not for
 whole LANs. A new transform set `TST` is used on both routers, still for the LANs' access list.
+Because that list covers more than traffic between the two routers, they negotiate tunnel mode anyway.
 
 ```console R1
 configure terminal
@@ -238,14 +239,17 @@ sim.advance {"seconds": 5}
 ```
 
 ```verify
-ping PC1 192.168.2.10 => failure
+ping PC1 192.168.2.10 => success
 R1# show crypto map
   expect: transport mode
+  expect: falls back to tunnel mode
+R1# show crypto ipsec sa
+  expect: Mode: tunnel
 ```
 
-The association comes up, and the LAN packets are dropped with a reason: transport mode protects only
-traffic between this router and its peer. A real router would fall back to a tunnel at negotiation;
-here the reason is what you read. Change the access list to the routers' own addresses.
+The set says transport mode, but the access list protects the LANs, which are not the two peers: the
+routers fall back to tunnel mode, as a real router does, and `show crypto map` says so. Change the
+access list to the routers' own addresses and the set takes effect.
 
 ```console R1
 configure terminal
@@ -278,4 +282,5 @@ R1# show crypto ipsec sa
 
 - PFS means a fresh exchange for every set of IPsec keys, and both ends must ask for it with the
   same group: the refusal says `PFS differs`.
-- Transport mode is for traffic between the two peers; site-to-site VPNs of LANs use tunnel mode.
+- Transport mode is for traffic between the two peers; for the LANs of a site-to-site VPN the routers
+  negotiate tunnel mode even when the set says transport.

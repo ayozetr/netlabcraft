@@ -13,18 +13,23 @@
 //! What the shortcut leaves out: a router starts on the shortest-path tree at the first packet
 //! (the switchover threshold is zero), so packets never go through the rendezvous point on the
 //! shared tree and the register only tells the point a source exists; there is no assert
-//! election (two routers forwarding to one LAN), no bootstrap router or auto-RP, and the DR
-//! election needs no hello to have been heard.
+//! election by metric (two routers forwarding to one LAN: the higher address wins), no auto-RP, and
+//! the DR election needs no hello to have been heard. The bootstrap router and the rendezvous
+//! points it announces are elected from the lab in the same way; the bootstrap messages are sent
+//! for real, the candidates' advertisements are not.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv4Addr;
 
 use netlabcraft_core::DeviceId;
-use netlabcraft_model::pim::{PimIface, PimMode};
+use netlabcraft_model::pim::{LearnedRp, PimIface, PimMode, group_prefixes};
 use netlabcraft_model::{Device, End, Topology};
 use netlabcraft_wire::control::ipv4_multicast_mac;
 use netlabcraft_wire::igmp::{ALL_HOSTS, Igmp, PROTO_IGMP};
-use netlabcraft_wire::pim::{ALL_PIM_ROUTERS, Hello, JOIN_PRUNE_HOLDTIME_SECS, JoinPrune, JpGroup, JpSource, PROTO_PIM, Pim};
+use netlabcraft_wire::pim::{
+    ALL_PIM_ROUTERS, Assert, Bootstrap, BsrGroup, BsrRp, Hello, JOIN_PRUNE_HOLDTIME_SECS, JoinPrune, JpGroup, JpSource, PROTO_PIM, Pim,
+    RP_HOLDTIME_SECS,
+};
 use netlabcraft_wire::{ETHERTYPE_IPV4, Frame, Ipv4};
 
 use crate::{DebugKind, L3If, SVI_PORT, Sim, l3_ifaces, up_ifaces};
@@ -82,9 +87,45 @@ struct IfInfo {
 #[derive(Debug, Clone, Default)]
 struct Net {
     ifs: BTreeMap<DeviceId, Vec<IfInfo>>,
+    /// The rendezvous points each router has learned from the bootstrap router of its domain.
+    learned: BTreeMap<DeviceId, Vec<LearnedRp>>,
+    /// The bootstrap router each router knows.
+    bsr: BTreeMap<DeviceId, BsrRow>,
+}
+
+/// The bootstrap router a router knows (`show ip pim bsr-router`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BsrRow {
+    pub addr: Ipv4Addr,
+    pub priority: u8,
+    pub hash_mask_len: u8,
+    /// This router is the elected bootstrap router.
+    pub local: bool,
+    /// The candidates it announces: address, priority and the groups they serve.
+    pub rps: Vec<(Ipv4Addr, u8, Vec<(Ipv4Addr, u8)>)>,
 }
 
 impl Net {
+    /// The rendezvous point `d` uses for a group.
+    fn rp(&self, d: &Device, group: Ipv4Addr) -> Option<Ipv4Addr> {
+        d.pim.rp_for_learned(&d.acls, self.learned.get(&d.id).map_or(&[], Vec::as_slice), group)
+    }
+
+    /// Whether a group is in `d`'s source-specific range.
+    fn ssm(&self, d: &Device, group: Ipv4Addr) -> bool {
+        d.pim.is_ssm(&d.acls, group)
+    }
+
+    /// Whether a group runs in sparse mode on an interface: its own mode, or for sparse-dense mode
+    /// whether the router knows a rendezvous point for the group (a source-specific group needs none).
+    fn sparse_on(&self, d: &Device, cfg: &PimIface, group: Ipv4Addr) -> bool {
+        match cfg.mode {
+            PimMode::Sparse => true,
+            PimMode::Dense => false,
+            PimMode::SparseDense => self.ssm(d, group) || self.rp(d, group).is_some(),
+        }
+    }
+
     fn iface(&self, d: DeviceId, name: &str) -> Option<&IfInfo> {
         self.ifs.get(&d)?.iter().find(|i| i.l3.name == name)
     }
@@ -106,6 +147,9 @@ struct Node {
     /// The target is a host on a link of this router.
     connected: bool,
     oifs: BTreeSet<String>,
+    /// Interfaces where an assert election was won or lost against another forwarder.
+    assert_won: BTreeSet<String>,
+    assert_lost: BTreeSet<String>,
 }
 
 /// One row of `show ip pim neighbor`.
@@ -178,16 +222,6 @@ pub struct IgmpRow {
     pub reporter: Option<Ipv4Addr>,
 }
 
-/// Whether a group runs in sparse mode on an interface: its own mode, or for sparse-dense mode
-/// whether the router knows a rendezvous point for the group.
-fn sparse_on(d: &Device, cfg: &PimIface, group: Ipv4Addr) -> bool {
-    match cfg.mode {
-        PimMode::Sparse => true,
-        PimMode::Dense => false,
-        PimMode::SparseDense => d.pim.rp_for(&d.acls, group).is_some(),
-    }
-}
-
 /// The routers that route multicast, their PIM interfaces, neighbours and members.
 fn pim_net(t: &Topology) -> Net {
     let mut ifs: BTreeMap<DeviceId, Vec<IfInfo>> = BTreeMap::new();
@@ -251,7 +285,111 @@ fn pim_net(t: &Topology) -> Net {
             }
         }
     }
-    Net { ifs }
+    let (learned, bsr) = elect_bsr(&routers, &ifs);
+    Net { ifs, learned, bsr }
+}
+
+/// The bootstrap router of each PIM domain (the routers that can reach one another through PIM
+/// neighbours) and the rendezvous points its candidates announce.
+fn elect_bsr(routers: &[&Device], ifs: &BTreeMap<DeviceId, Vec<IfInfo>>) -> (BTreeMap<DeviceId, Vec<LearnedRp>>, BTreeMap<DeviceId, BsrRow>) {
+    let mut learned = BTreeMap::new();
+    let mut bsrs = BTreeMap::new();
+    let mut seen: BTreeSet<DeviceId> = BTreeSet::new();
+    let address_of = |id: DeviceId, name: &str| ifs.get(&id)?.iter().find(|i| i.l3.name == name).map(|i| i.l3.net.addr);
+    for r in routers {
+        if seen.contains(&r.id) {
+            continue;
+        }
+        // The domain of this router, by following neighbours.
+        let mut domain = vec![r.id];
+        seen.insert(r.id);
+        let mut at = 0;
+        while let Some(id) = domain.get(at).copied() {
+            at += 1;
+            for n in ifs.get(&id).into_iter().flatten().flat_map(|i| i.nbrs.iter()) {
+                if seen.insert(n.dev) {
+                    domain.push(n.dev);
+                }
+            }
+        }
+        let devs: Vec<&Device> = routers.iter().copied().filter(|d| domain.contains(&d.id)).collect();
+        let winner = devs
+            .iter()
+            .filter_map(|d| {
+                let c = d.pim.bsr_candidate.as_ref()?;
+                Some(((c.priority, address_of(d.id, &c.iface)?), d.id, c.hash_mask_len))
+            })
+            .max_by_key(|(k, _, _)| *k);
+        let Some(((priority, addr), bsr_dev, hash_mask_len)) = winner else { continue };
+        let mut cands: Vec<(LearnedRp, Vec<(Ipv4Addr, u8)>)> = Vec::new();
+        for d in &devs {
+            for c in &d.pim.rp_candidates {
+                let Some(rp) = address_of(d.id, &c.iface) else { continue };
+                let acl = match &c.acl {
+                    Some(n) => match d.acls.iter().find(|a| a.name == *n) {
+                        Some(a) => Some(a.clone()),
+                        None => continue,
+                    },
+                    None => None,
+                };
+                let prefixes = group_prefixes(acl.as_ref());
+                cands.push((LearnedRp { rp, priority: c.priority, acl, hash_mask_len }, prefixes));
+            }
+        }
+        let list: Vec<LearnedRp> = cands.iter().map(|(c, _)| c.clone()).collect();
+        let rps: Vec<(Ipv4Addr, u8, Vec<(Ipv4Addr, u8)>)> = cands.iter().map(|(c, p)| (c.rp, c.priority, p.clone())).collect();
+        for d in &devs {
+            learned.insert(d.id, list.clone());
+            bsrs.insert(d.id, BsrRow { addr, priority, hash_mask_len, local: d.id == bsr_dev, rps: rps.clone() });
+        }
+    }
+    (learned, bsrs)
+}
+
+/// Two routers that both forward a source's packets onto one link compare their routes to the
+/// source (RFC 7761 section 4.6): the one with the higher address on the link keeps forwarding,
+/// the other stops (the simulator does not compare metrics: every route counts the same).
+fn assert_elect(net: &Net, nodes: &mut BTreeMap<DeviceId, Node>) {
+    let peers = |id: DeviceId, iface: &str| -> Vec<(Ipv4Addr, DeviceId, String, Ipv4Addr)> {
+        net.iface(id, iface)
+            .map(|info| info.nbrs.iter().map(|nb| (info.l3.net.addr, nb.dev, nb.iface.clone(), nb.addr)).collect())
+            .unwrap_or_default()
+    };
+    assert_elect_with(&peers, nodes);
+}
+
+/// The election itself. `peers` lists, for a router's interface, the other routers on its link
+/// as (this interface's address, router, its interface, its address).
+fn assert_elect_with(peers: &dyn Fn(DeviceId, &str) -> Vec<(Ipv4Addr, DeviceId, String, Ipv4Addr)>, nodes: &mut BTreeMap<DeviceId, Node>) {
+    let mut won: Vec<(DeviceId, String)> = Vec::new();
+    let mut lost: Vec<(DeviceId, String)> = Vec::new();
+    for (id, n) in nodes.iter() {
+        for o in &n.oifs {
+            for (mine, dev, iface, theirs) in peers(*id, o) {
+                if nodes.get(&dev).is_some_and(|m| m.oifs.contains(&iface)) {
+                    if theirs > mine {
+                        lost.push((*id, o.clone()));
+                    } else {
+                        won.push((*id, o.clone()));
+                    }
+                }
+            }
+        }
+    }
+    for (id, o) in lost {
+        if let Some(n) = nodes.get_mut(&id) {
+            n.oifs.remove(&o);
+            n.assert_won.remove(&o);
+            n.assert_lost.insert(o);
+        }
+    }
+    for (id, o) in won {
+        if let Some(n) = nodes.get_mut(&id)
+            && !n.assert_lost.contains(&o)
+        {
+            n.assert_won.insert(o);
+        }
+    }
 }
 
 impl Sim {
@@ -278,8 +416,9 @@ impl Sim {
                 if n.iif.as_deref() == Some(info.l3.name.as_str()) || info.dr != info.l3.net.addr || !info.members.contains_key(&group) {
                     continue;
                 }
-                let sparse = sparse_on(d, &info.cfg, group);
-                if (star && !sparse) || (sparse && d.pim.rp_for(&d.acls, group).is_none()) {
+                let sparse = net.sparse_on(d, &info.cfg, group);
+                let ssm = net.ssm(d, group);
+                if (star && (!sparse || ssm)) || (sparse && !ssm && net.rp(d, group).is_none()) {
                     continue;
                 }
                 n.oifs.insert(info.l3.name.clone());
@@ -304,6 +443,9 @@ impl Sim {
             if !changed {
                 break;
             }
+        }
+        if !star {
+            assert_elect(net, &mut nodes);
         }
         nodes
     }
@@ -334,7 +476,7 @@ impl Sim {
             return Err(why);
         };
         let (src, group) = (ip.src, ip.dst);
-        let sparse = sparse_on(d, &info.cfg, group);
+        let sparse = net.sparse_on(d, &info.cfg, group);
         let fresh = !self.pim.sources.contains(&(src, group));
         if fresh && self.pim.sources.len() < MAX_SOURCES {
             self.pim.sources.insert((src, group));
@@ -353,8 +495,8 @@ impl Sim {
             self.mdebug(d, &format!("{src} to {group} dropped on {}: {why}", ifc.name));
             return Err(why);
         }
-        if sparse && (node.connected || local_source) {
-            let rp = d.pim.rp_for(&d.acls, group);
+        if sparse && !net.ssm(d, group) && (node.connected || local_source) {
+            let rp = net.rp(d, group);
             let Some(rp) = rp else {
                 self.bump(d.id, "multicast dropped: no rendezvous point");
                 let why = format!("no rendezvous point for {group}: the source cannot register");
@@ -457,7 +599,7 @@ impl Sim {
             return Ok(());
         }
         let net = pim_net(t);
-        let rp = d.pim.rp_for(&d.acls, inner.dst);
+        let rp = net.rp(d, inner.dst);
         let wanted = rp.is_some_and(|rp| self.pim_tree(t, &net, rp, inner.dst, true).get(&d.id).is_some_and(|n| !n.oifs.is_empty()));
         if !wanted {
             let stop = Pim::RegisterStop { group: inner.dst, source: inner.src };
@@ -507,6 +649,17 @@ impl Sim {
             .collect()
     }
 
+    /// `show ip pim bsr-router`: the bootstrap router this router knows, and the rendezvous points it announces.
+    pub fn pim_bsr(&self, t: &Topology, dev: DeviceId) -> Option<BsrRow> {
+        pim_net(t).bsr.remove(&dev)
+    }
+
+    /// The rendezvous point this router uses for a group, static or learned.
+    pub fn pim_rp_for(&self, t: &Topology, dev: DeviceId, group: Ipv4Addr) -> Option<Ipv4Addr> {
+        let d = t.device(dev)?;
+        pim_net(t).rp(d, group)
+    }
+
     /// `show ip rpf ADDRESS`: where multicast from an address has to arrive.
     pub fn pim_rpf(&mut self, t: &Topology, dev: DeviceId, target: Ipv4Addr) -> Option<RpfRow> {
         let d = t.device(dev)?;
@@ -543,7 +696,10 @@ impl Sim {
             mine.iter().any(|i| oifs.contains(&i.l3.name) && i.members.contains_key(&g) && i.dr == i.l3.net.addr)
         };
         for g in net.groups() {
-            let Some(rp) = d.pim.rp_for(&d.acls, g) else { continue };
+            if net.ssm(d, g) {
+                continue;
+            }
+            let Some(rp) = net.rp(d, g) else { continue };
             let nodes = self.pim_tree(t, &net, rp, g, true);
             let Some(n) = nodes.get(&dev) else { continue };
             if n.oifs.is_empty() {
@@ -574,17 +730,17 @@ impl Sim {
             let nodes = self.pim_tree(t, &net, s, g, false);
             let Some(n) = nodes.get(&dev) else { continue };
             let c = self.pim.counts.get(&(dev, s, g)).copied().unwrap_or_default();
-            let sparse = n.iif.as_deref().and_then(|name| mine.iter().find(|i| i.l3.name == name)).is_some_and(|i| sparse_on(d, &i.cfg, g));
+            let sparse = n.iif.as_deref().and_then(|name| mine.iter().find(|i| i.l3.name == name)).is_some_and(|i| net.sparse_on(d, &i.cfg, g));
             let oifs = n
                 .oifs
                 .iter()
                 .filter_map(|o| mine.iter().find(|i| i.l3.name == *o))
-                .map(|i| Oif { iface: i.l3.name.clone(), sparse: sparse_on(d, &i.cfg, g) })
+                .map(|i| Oif { iface: i.l3.name.clone(), sparse: net.sparse_on(d, &i.cfg, g) })
                 .collect();
             rows.push(MrouteRow {
                 source: Some(s),
                 group: g,
-                rp: d.pim.rp_for(&d.acls, g),
+                rp: net.rp(d, g),
                 iif: n.iif.clone(),
                 rpf_nbr: n.upstream.as_ref().map(|u| u.1),
                 oifs,
@@ -671,8 +827,10 @@ impl Sim {
         }
         let mut plan: BTreeMap<Key, BTreeMap<Ipv4Addr, Vec<JpSource>>> = BTreeMap::new();
         let sources: Vec<(Ipv4Addr, Ipv4Addr)> = self.pim.sources.iter().copied().collect();
+        let mut asserts: Vec<(DeviceId, String, Ipv4Addr, Ipv4Addr)> = Vec::new();
         for g in net.groups() {
-            let rps: BTreeSet<Ipv4Addr> = net.ifs.keys().filter_map(|id| t.device(*id)).filter_map(|d| d.pim.rp_for(&d.acls, g)).collect();
+            let rps: BTreeSet<Ipv4Addr> =
+                net.ifs.keys().filter_map(|id| t.device(*id)).filter(|d| !net.ssm(d, g)).filter_map(|d| net.rp(d, g)).collect();
             for rp in rps {
                 for (id, n) in self.pim_tree(t, &net, rp, g, true) {
                     if let (false, false, Some(iif), Some((_, addr, _))) = (n.owner, n.oifs.is_empty(), &n.iif, &n.upstream) {
@@ -682,7 +840,10 @@ impl Sim {
             }
             for (s, _) in sources.iter().filter(|(_, sg)| *sg == g) {
                 for (id, n) in self.pim_tree(t, &net, *s, g, false) {
-                    let sparse = t.device(id).zip(n.iif.as_deref().and_then(|i| net.iface(id, i))).is_some_and(|(d, i)| sparse_on(d, &i.cfg, g));
+                    for o in &n.assert_won {
+                        asserts.push((id, o.clone(), *s, g));
+                    }
+                    let sparse = t.device(id).zip(n.iif.as_deref().and_then(|i| net.iface(id, i))).is_some_and(|(d, i)| net.sparse_on(d, &i.cfg, g));
                     if let (true, false, false, Some(iif), Some((_, addr, _))) = (sparse, n.owner, n.oifs.is_empty(), &n.iif, &n.upstream) {
                         plan.entry((id, iif.clone(), *addr)).or_default().entry(g).or_default().push(JpSource::source(*s));
                     }
@@ -699,5 +860,58 @@ impl Sim {
             let ip = Ipv4 { id: 0, ttl: 1, protocol: PROTO_PIM, src: info.l3.net.addr, dst: ALL_PIM_ROUTERS, payload: Pim::JoinPrune(jp).encode() };
             self.queue_l3(t, d, &info.l3, info.l3.mac, ipv4_multicast_mac(ALL_PIM_ROUTERS), ip.encode(), at);
         }
+        // The winner of an assert election tells the link; both sides count every route the same,
+        // so the higher address wins.
+        for (id, iface, source, group) in asserts {
+            let (Some(d), Some(info)) = (t.device(id), net.iface(id, &iface)) else { continue };
+            let msg = Pim::Assert(Assert { group, source, rpt: false, preference: 0, metric: 0 });
+            let ip = Ipv4 { id: 0, ttl: 1, protocol: PROTO_PIM, src: info.l3.net.addr, dst: ALL_PIM_ROUTERS, payload: msg.encode() };
+            self.queue_l3(t, d, &info.l3, info.l3.mac, ipv4_multicast_mac(ALL_PIM_ROUTERS), ip.encode(), at);
+        }
+        // The elected bootstrap router announces the candidate rendezvous points on every interface.
+        for (id, row) in net.bsr.iter().filter(|(_, r)| r.local) {
+            let mut groups: BTreeMap<(Ipv4Addr, u8), Vec<BsrRp>> = BTreeMap::new();
+            for (rp, priority, prefixes) in &row.rps {
+                for p in prefixes {
+                    groups.entry(*p).or_default().push(BsrRp { addr: *rp, holdtime: RP_HOLDTIME_SECS, priority: *priority });
+                }
+            }
+            let msg = Pim::Bootstrap(Bootstrap {
+                fragment_tag: u16::try_from(u32::from(row.addr) & 0xffff).unwrap_or(0),
+                hash_mask_len: row.hash_mask_len,
+                priority: row.priority,
+                bsr: row.addr,
+                groups: groups.into_iter().map(|((group, mask_len), rps)| BsrGroup { group, mask_len, rps }).collect(),
+            });
+            let (Some(d), Some(ifs)) = (t.device(*id), net.ifs.get(id)) else { continue };
+            for info in ifs.iter().filter(|i| !crate::loopback::is_loopback(i.l3.port)) {
+                let ip = Ipv4 { id: 0, ttl: 1, protocol: PROTO_PIM, src: info.l3.net.addr, dst: ALL_PIM_ROUTERS, payload: msg.encode() };
+                self.queue_l3(t, d, &info.l3, info.l3.mac, ipv4_multicast_mac(ALL_PIM_ROUTERS), ip.encode(), at);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn of_two_routers_forwarding_onto_one_link_the_higher_address_keeps_it() {
+        let (a, b, c) = (DeviceId(1), DeviceId(2), DeviceId(3));
+        let node = |o: &str| Node { oifs: BTreeSet::from([o.to_string()]), ..Node::default() };
+        let mut nodes = BTreeMap::from([(a, node("lan")), (b, node("lan")), (c, node("other"))]);
+        let peers = |id: DeviceId, _: &str| -> Vec<(Ipv4Addr, DeviceId, String, Ipv4Addr)> {
+            match id.0 {
+                1 => vec![(Ipv4Addr::new(10, 0, 0, 1), b, "lan".into(), Ipv4Addr::new(10, 0, 0, 2))],
+                2 => vec![(Ipv4Addr::new(10, 0, 0, 2), a, "lan".into(), Ipv4Addr::new(10, 0, 0, 1))],
+                _ => Vec::new(),
+            }
+        };
+        assert_elect_with(&peers, &mut nodes);
+        assert!(nodes[&a].oifs.is_empty() && nodes[&a].assert_lost.contains("lan"));
+        assert!(nodes[&b].oifs.contains("lan") && nodes[&b].assert_won.contains("lan"));
+        // A router alone on its link takes part in no election.
+        assert!(nodes[&c].oifs.contains("other") && nodes[&c].assert_won.is_empty());
     }
 }

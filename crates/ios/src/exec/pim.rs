@@ -6,12 +6,15 @@ use std::fmt::Write as _;
 use netlabcraft_core::parse_ip;
 use netlabcraft_model::Device;
 use netlabcraft_model::knobs::Scope;
-use netlabcraft_model::pim::{MAX_IFACES, MAX_JOINED, MAX_RPS, Pim, PimIface, PimMode, RpLine};
+use netlabcraft_model::pim::{BsrCandidate, MAX_IFACES, MAX_JOINED, MAX_RPS, Pim, PimIface, PimMode, RpCandidate, RpLine, SptThreshold, Ssm};
 use netlabcraft_sim::pim::MrouteRow;
 
 use super::{Ctx, R};
 use crate::grammar::Id;
 use crate::render::hms;
+
+/// Most rendezvous point candidates a router offers.
+const MAX_RP_CANDIDATES: usize = 8;
 
 const OFF: &str = "% Multicast routing is not on (`ip multicast-routing`)";
 
@@ -21,6 +24,25 @@ fn unicast(text: &str) -> Result<std::net::Ipv4Addr, String> {
         return Err("% That is not a unicast address".into());
     }
     Ok(a)
+}
+
+/// The interface a line starts with (`Loopback0`, `loopback 0`, `g0/1`) and how many words it took.
+fn typed_iface(c: &Ctx, words: &[&str]) -> Result<(String, usize), String> {
+    let first = words.first().ok_or("% Name an interface")?;
+    let n = if first.chars().any(|ch| ch.is_ascii_digit()) { 1 } else { 2 };
+    let text: String = words.iter().take(n).copied().collect();
+    let lower = text.to_ascii_lowercase();
+    let digits = lower.find(|ch: char| ch.is_ascii_digit()).and_then(|at| lower.get(at..)).filter(|d| d.chars().all(|ch| ch.is_ascii_digit()));
+    for (prefix, name) in [("lo", "Loopback"), ("vl", "Vlan")] {
+        if lower.starts_with(prefix) {
+            let num = digits.ok_or_else(|| format!("% `{text}` is not an interface name"))?;
+            return Ok((format!("{name}{num}"), n));
+        }
+    }
+    let parsed = netlabcraft_model::ifname::parse(&text).ok_or_else(|| format!("% `{text}` is not an interface name"))?;
+    let d = c.d()?;
+    d.port_index(&parsed.port_name()).ok_or_else(|| format!("% {} has no interface {}", d.name, parsed.port_name()))?;
+    Ok((parsed.to_string(), n))
 }
 
 fn routing_on(c: &Ctx) -> Result<(), String> {
@@ -37,7 +59,8 @@ pub(super) fn command(c: &mut Ctx, id: Id, args: &[String]) -> R {
             d.knobs.clear(Scope::Global, "ip multicast-routing");
             Ok(String::new())
         }
-        Id::McRpAddress => {
+        Id::McRpAddress | Id::McRpAddressOverride => {
+            let override_learned = id == Id::McRpAddressOverride;
             let rp = unicast(&arg(0))?;
             let acl = Some(arg(1)).filter(|a| !a.is_empty());
             let pim = &mut c.dm()?.pim;
@@ -45,7 +68,7 @@ pub(super) fn command(c: &mut Ctx, id: Id, args: &[String]) -> R {
             if pim.rps.len() >= MAX_RPS {
                 return Err(format!("% At most {MAX_RPS} rendezvous point lines"));
             }
-            pim.rps.push(RpLine { rp, acl });
+            pim.rps.push(RpLine { rp, acl, override_learned });
             Ok(String::new())
         }
         Id::NoMcRpAddress => {
@@ -101,6 +124,103 @@ pub(super) fn command(c: &mut Ctx, id: Id, args: &[String]) -> R {
                 }
             }
             Ok(String::new())
+        }
+        Id::McBsrCandidate => {
+            let text = args.join(" ");
+            let words: Vec<&str> = text.split_whitespace().collect();
+            let (iface, n) = typed_iface(c, &words)?;
+            let num = |i: usize, max: u8, what: &str| -> Result<u8, String> {
+                words.get(n + i).map_or(Ok(0), |w| w.parse::<u8>().ok().filter(|v| *v <= max).ok_or_else(|| format!("% The {what} is 0-{max}")))
+            };
+            let (hash_mask_len, priority) = (num(0, 32, "hash mask length")?, num(1, 255, "priority")?);
+            if words.len() > n + 2 {
+                return Err("% Too many words: `ip pim bsr-candidate <interface> [<0-32> [<0-255>]]`".into());
+            }
+            c.dm()?.pim.bsr_candidate = Some(BsrCandidate { iface, hash_mask_len, priority });
+            Ok(String::new())
+        }
+        Id::NoMcBsrCandidate => {
+            c.dm()?.pim.bsr_candidate = None;
+            Ok(String::new())
+        }
+        Id::McRpCandidate => {
+            let text = args.join(" ");
+            let words: Vec<&str> = text.split_whitespace().collect();
+            let (iface, mut at) = typed_iface(c, &words)?;
+            let (mut acl, mut priority) = (None, 192u8);
+            while let Some(word) = words.get(at) {
+                let value = words.get(at + 1).ok_or_else(|| format!("% `{word}` needs a value"))?;
+                match word.to_ascii_lowercase().as_str() {
+                    "group-list" => acl = Some((*value).to_string()),
+                    "priority" => priority = value.parse().map_err(|_| "% The priority is 0-255")?,
+                    "interval" => {
+                        value.parse::<u16>().map_err(|_| "% The interval is in seconds")?;
+                    }
+                    _ => return Err("% Use `group-list ACL`, `priority N` or `interval N`".into()),
+                }
+                at += 2;
+            }
+            let pim = &mut c.dm()?.pim;
+            pim.rp_candidates.retain(|r| r.iface != iface);
+            if pim.rp_candidates.len() >= MAX_RP_CANDIDATES {
+                return Err(format!("% At most {MAX_RP_CANDIDATES} rendezvous point candidates"));
+            }
+            pim.rp_candidates.push(RpCandidate { iface, acl, priority });
+            Ok(String::new())
+        }
+        Id::NoMcRpCandidate => {
+            let text = args.join(" ");
+            let words: Vec<&str> = text.split_whitespace().collect();
+            if words.is_empty() {
+                c.dm()?.pim.rp_candidates.clear();
+            } else {
+                let (iface, _) = typed_iface(c, &words)?;
+                c.dm()?.pim.rp_candidates.retain(|r| r.iface != iface);
+            }
+            Ok(String::new())
+        }
+        Id::McSsmDefault => {
+            c.dm()?.pim.ssm = Some(Ssm::Default);
+            Ok(String::new())
+        }
+        Id::McSsmRange => {
+            c.dm()?.pim.ssm = Some(Ssm::Range(arg(0)));
+            Ok(String::new())
+        }
+        Id::NoMcSsm => {
+            c.dm()?.pim.ssm = None;
+            Ok(String::new())
+        }
+        Id::McSptThreshold => {
+            c.dm()?.pim.spt_threshold = Some(SptThreshold { acl: Some(arg(0)).filter(|a| !a.is_empty()) });
+            Ok(String::new())
+        }
+        Id::NoMcSptThreshold => {
+            c.dm()?.pim.spt_threshold = None;
+            Ok(String::new())
+        }
+        Id::ShowPimBsr => {
+            routing_on(c)?;
+            let Some(b) = c.sim.pim_bsr(&*c.t, c.dev) else {
+                return Ok("No bootstrap router is known (a router stands for it with `ip pim bsr-candidate`).".into());
+            };
+            let mut s = format!(
+                "Bootstrap router: {}{}\n  Priority {}, hash mask length {}\n",
+                b.addr,
+                if b.local { " (this router)" } else { "" },
+                b.priority,
+                b.hash_mask_len
+            );
+            if b.rps.is_empty() {
+                s.push_str("  No router offers to be a rendezvous point (`ip pim rp-candidate`).");
+            } else {
+                s.push_str("  Candidate rendezvous points:\n");
+                for (rp, prio, groups) in &b.rps {
+                    let g: Vec<String> = groups.iter().map(|(a, l)| format!("{a}/{l}")).collect();
+                    let _ = writeln!(s, "    {:<15} priority {prio}, groups {}", rp.to_string(), g.join(", "));
+                }
+            }
+            Ok(s.trim_end().to_string())
         }
         Id::ShowRpf => {
             routing_on(c)?;
@@ -209,14 +329,31 @@ pub(super) fn command(c: &mut Ctx, id: Id, args: &[String]) -> R {
             Ok(s.trim_end().to_string())
         }
         Id::ShowPimRp => {
-            let d = c.d()?;
-            if d.pim.rps.is_empty() {
-                return Ok("No rendezvous point is configured (`ip pim rp-address`).".into());
+            let mut s = String::new();
+            {
+                let d = c.d()?;
+                if !d.pim.rps.is_empty() {
+                    s.push_str("Group-to-rendezvous-point mappings (static):\n");
+                    for r in &d.pim.rps {
+                        let groups = r.acl.as_ref().map_or("all groups (224.0.0.0/4)".to_string(), |a| format!("the groups access list {a} permits"));
+                        let _ = writeln!(
+                            s,
+                            "  RP {:<15} {groups}{}",
+                            r.rp.to_string(),
+                            if r.override_learned { " (overrides the bootstrap router)" } else { "" }
+                        );
+                    }
+                }
             }
-            let mut s = String::from("Group-to-rendezvous-point mappings (static):\n");
-            for r in &d.pim.rps {
-                let groups = r.acl.as_ref().map_or("all groups (224.0.0.0/4)".to_string(), |a| format!("the groups access list {a} permits"));
-                let _ = writeln!(s, "  RP {:<15} {groups}", r.rp.to_string());
+            if let Some(b) = c.sim.pim_bsr(&*c.t, c.dev).filter(|b| !b.rps.is_empty()) {
+                let _ = writeln!(s, "Group-to-rendezvous-point mappings learned from the bootstrap router {}:", b.addr);
+                for (rp, prio, groups) in &b.rps {
+                    let g: Vec<String> = groups.iter().map(|(a, l)| format!("{a}/{l}")).collect();
+                    let _ = writeln!(s, "  RP {:<15} priority {prio}, groups {}", rp.to_string(), g.join(", "));
+                }
+            }
+            if s.is_empty() {
+                return Ok("No rendezvous point is configured (`ip pim rp-address`) or learned from a bootstrap router.".into());
             }
             Ok(s.trim_end().to_string())
         }
@@ -366,12 +503,55 @@ pub(crate) fn global_lines(s: &mut String, d: &Device) {
         let _ = writeln!(s, "ip multicast-routing");
     }
     for r in &d.pim.rps {
+        let over = if r.override_learned { " override" } else { "" };
         match &r.acl {
             Some(a) => {
-                let _ = writeln!(s, "ip pim rp-address {} {a}", r.rp);
+                let _ = writeln!(s, "ip pim rp-address {} {a}{over}", r.rp);
             }
             None => {
-                let _ = writeln!(s, "ip pim rp-address {}", r.rp);
+                let _ = writeln!(s, "ip pim rp-address {}{over}", r.rp);
+            }
+        }
+    }
+    if let Some(b) = &d.pim.bsr_candidate {
+        match (b.hash_mask_len, b.priority) {
+            (0, 0) => {
+                let _ = writeln!(s, "ip pim bsr-candidate {}", b.iface);
+            }
+            (h, 0) => {
+                let _ = writeln!(s, "ip pim bsr-candidate {} {h}", b.iface);
+            }
+            (h, p) => {
+                let _ = writeln!(s, "ip pim bsr-candidate {} {h} {p}", b.iface);
+            }
+        }
+    }
+    for r in &d.pim.rp_candidates {
+        let mut line = format!("ip pim rp-candidate {}", r.iface);
+        if let Some(a) = &r.acl {
+            let _ = write!(line, " group-list {a}");
+        }
+        if r.priority != 192 {
+            let _ = write!(line, " priority {}", r.priority);
+        }
+        let _ = writeln!(s, "{line}");
+    }
+    match &d.pim.ssm {
+        Some(Ssm::Default) => {
+            let _ = writeln!(s, "ip pim ssm default");
+        }
+        Some(Ssm::Range(a)) => {
+            let _ = writeln!(s, "ip pim ssm range {a}");
+        }
+        None => {}
+    }
+    if let Some(t) = &d.pim.spt_threshold {
+        match &t.acl {
+            Some(a) => {
+                let _ = writeln!(s, "ip pim spt-threshold infinity group-list {a}");
+            }
+            None => {
+                let _ = writeln!(s, "ip pim spt-threshold infinity");
             }
         }
     }

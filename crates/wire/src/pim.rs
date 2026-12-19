@@ -2,7 +2,8 @@
 //! prune messages that build a multicast tree, and the register messages a source's first router
 //! sends to the rendezvous point.
 //!
-//! Bootstrap, assert and graft messages are not decoded: they come back as `Unsupported`.
+//! Bootstrap and assert messages are encoded and decoded too (RFC 7761 sections 4.9.2 and 4.6);
+//! graft and candidate-RP advertisements are not decoded: they come back as `Unsupported`.
 
 use std::net::Ipv4Addr;
 
@@ -33,6 +34,8 @@ const TYPE_HELLO: u8 = 0;
 const TYPE_REGISTER: u8 = 1;
 const TYPE_REGISTER_STOP: u8 = 2;
 const TYPE_JOIN_PRUNE: u8 = 3;
+const TYPE_BOOTSTRAP: u8 = 4;
+const TYPE_ASSERT: u8 = 5;
 
 const OPT_HOLDTIME: u16 = 1;
 const OPT_LAN_PRUNE_DELAY: u16 = 2;
@@ -108,9 +111,57 @@ pub struct JoinPrune {
     pub groups: Vec<JpGroup>,
 }
 
+/// The most rendezvous points one group record of a bootstrap message may carry here.
+pub const MAX_RPS: usize = 255;
+/// How long a rendezvous point is held, in seconds (2.5 times the 60 s advertisement period).
+pub const RP_HOLDTIME_SECS: u16 = 150;
+
+/// A rendezvous point in a bootstrap message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BsrRp {
+    pub addr: Ipv4Addr,
+    pub holdtime: u16,
+    /// 0 is the best.
+    pub priority: u8,
+}
+
+/// The rendezvous points for one group range in a bootstrap message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BsrGroup {
+    pub group: Ipv4Addr,
+    pub mask_len: u8,
+    pub rps: Vec<BsrRp>,
+}
+
+/// A bootstrap message (§4.9.2): the elected bootstrap router tells every router the set of
+/// candidate rendezvous points.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bootstrap {
+    pub fragment_tag: u16,
+    pub hash_mask_len: u8,
+    /// The bootstrap router's priority (higher wins).
+    pub priority: u8,
+    pub bsr: Ipv4Addr,
+    pub groups: Vec<BsrGroup>,
+}
+
+/// An assert message (§4.6): two routers forwarding onto one link compare their routes to the source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Assert {
+    pub group: Ipv4Addr,
+    pub source: Ipv4Addr,
+    /// The shared-tree bit: the route is the one towards the rendezvous point.
+    pub rpt: bool,
+    /// The administrative distance of the route (31 bits).
+    pub preference: u32,
+    pub metric: u32,
+}
+
 /// One PIM message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pim {
+    Bootstrap(Bootstrap),
+    Assert(Assert),
     Hello(Hello),
     /// A source's first router sends the source's packets to the rendezvous point in this
     /// (§4.4.1); a null register carries a header only.
@@ -133,6 +184,11 @@ fn unicast(v: &mut Vec<u8>, a: Ipv4Addr) {
 
 fn group(v: &mut Vec<u8>, a: Ipv4Addr) {
     v.extend_from_slice(&[FAMILY_IPV4, 0, 0, 32]);
+    v.extend_from_slice(&a.octets());
+}
+
+fn group_prefix(v: &mut Vec<u8>, a: Ipv4Addr, mask_len: u8) {
+    v.extend_from_slice(&[FAMILY_IPV4, 0, 0, mask_len]);
     v.extend_from_slice(&a.octets());
 }
 
@@ -177,6 +233,31 @@ impl Pim {
     /// The message as it goes in an IP packet of protocol 103, with its checksum.
     pub fn encode(&self) -> Vec<u8> {
         let (ty, mut body) = match self {
+            Pim::Bootstrap(b) => {
+                let mut v = b.fragment_tag.to_be_bytes().to_vec();
+                v.extend_from_slice(&[b.hash_mask_len, b.priority]);
+                unicast(&mut v, b.bsr);
+                for g in b.groups.iter().take(MAX_GROUPS) {
+                    group_prefix(&mut v, g.group, g.mask_len);
+                    let n = u8::try_from(g.rps.len().min(MAX_RPS)).unwrap_or(u8::MAX);
+                    v.extend_from_slice(&[n, n, 0, 0]);
+                    for r in g.rps.iter().take(MAX_RPS) {
+                        unicast(&mut v, r.addr);
+                        v.extend_from_slice(&r.holdtime.to_be_bytes());
+                        v.extend_from_slice(&[r.priority, 0]);
+                    }
+                }
+                (TYPE_BOOTSTRAP, v)
+            }
+            Pim::Assert(a) => {
+                let mut v = Vec::new();
+                group(&mut v, a.group);
+                unicast(&mut v, a.source);
+                let pref = (a.preference & 0x7fff_ffff) | if a.rpt { 0x8000_0000 } else { 0 };
+                v.extend_from_slice(&pref.to_be_bytes());
+                v.extend_from_slice(&a.metric.to_be_bytes());
+                (TYPE_ASSERT, v)
+            }
             Pim::Hello(h) => {
                 let mut v = Vec::new();
                 option(&mut v, OPT_HOLDTIME, &h.holdtime.to_be_bytes());
@@ -297,6 +378,50 @@ impl Pim {
                 }
                 Ok(Pim::JoinPrune(JoinPrune { upstream, holdtime, groups }))
             }
+            TYPE_BOOTSTRAP => {
+                let fragment_tag = be16(body, 0).ok_or_else(t)?;
+                let hash_mask_len = body.get(2).copied().ok_or_else(t)?;
+                let priority = body.get(3).copied().ok_or_else(t)?;
+                let bsr = read_unicast(body, 4)?;
+                let mut at = 10;
+                let mut groups = Vec::new();
+                while at < body.len() {
+                    if groups.len() >= MAX_GROUPS {
+                        return Err(WireError::Unsupported("pim", "too many groups in one bootstrap message".into()));
+                    }
+                    let g = read_group(body, at)?;
+                    let mask_len = body.get(at + 3).copied().ok_or_else(t)?;
+                    let n = usize::from(body.get(at + 8).copied().ok_or_else(t)?);
+                    // The whole record must be there: cut-off zeros leave the checksum unchanged.
+                    body.get(at + 11).ok_or_else(t)?;
+                    at += 12;
+                    let mut rps = Vec::new();
+                    for _ in 0..n {
+                        rps.push(BsrRp {
+                            addr: read_unicast(body, at)?,
+                            holdtime: be16(body, at + 6).ok_or_else(t)?,
+                            priority: body.get(at + 8).copied().ok_or_else(t)?,
+                        });
+                        body.get(at + 9).ok_or_else(t)?;
+                        at += 10;
+                    }
+                    groups.push(BsrGroup { group: g, mask_len, rps });
+                }
+                Ok(Pim::Bootstrap(Bootstrap { fragment_tag, hash_mask_len, priority, bsr, groups }))
+            }
+            TYPE_ASSERT => {
+                let word = |at: usize| -> Result<u32> {
+                    body.get(at..at + 4).and_then(|s| <[u8; 4]>::try_from(s).ok()).map(u32::from_be_bytes).ok_or_else(t)
+                };
+                let pref = word(14)?;
+                Ok(Pim::Assert(Assert {
+                    group: read_group(body, 0)?,
+                    source: read_unicast(body, 8)?,
+                    rpt: pref & 0x8000_0000 != 0,
+                    preference: pref & 0x7fff_ffff,
+                    metric: word(18)?,
+                }))
+            }
             other => Err(WireError::Unsupported("pim", format!("type {other}"))),
         }
     }
@@ -304,6 +429,11 @@ impl Pim {
     /// One line for a capture.
     pub fn describe(&self) -> String {
         match self {
+            Pim::Bootstrap(b) => {
+                let rps: usize = b.groups.iter().map(|g| g.rps.len()).sum();
+                format!("PIM bootstrap from {} (priority {}, {rps} rendezvous point{})", b.bsr, b.priority, if rps == 1 { "" } else { "s" })
+            }
+            Pim::Assert(a) => format!("PIM assert for ({}, {}) (preference {}, metric {})", a.source, a.group, a.preference, a.metric),
             Pim::Hello(h) => format!("PIM hello (holdtime {} s)", h.holdtime),
             Pim::Register { null: true, .. } => "PIM null register".to_string(),
             Pim::Register { .. } => "PIM register".to_string(),
@@ -347,6 +477,31 @@ mod tests {
             Pim::Hello(Hello { holdtime: 0, dr_priority: None, generation_id: None }),
             jp(),
             Pim::RegisterStop { group: Ipv4Addr::new(239, 1, 1, 1), source: Ipv4Addr::new(10, 1, 1, 10) },
+            Pim::Bootstrap(Bootstrap {
+                fragment_tag: 0x1234,
+                hash_mask_len: 30,
+                priority: 5,
+                bsr: Ipv4Addr::new(10, 0, 0, 1),
+                groups: vec![
+                    BsrGroup {
+                        group: Ipv4Addr::new(224, 0, 0, 0),
+                        mask_len: 4,
+                        rps: vec![
+                            BsrRp { addr: Ipv4Addr::new(1, 1, 1, 1), holdtime: RP_HOLDTIME_SECS, priority: 0 },
+                            BsrRp { addr: Ipv4Addr::new(2, 2, 2, 2), holdtime: RP_HOLDTIME_SECS, priority: 192 },
+                        ],
+                    },
+                    BsrGroup { group: Ipv4Addr::new(239, 0, 0, 0), mask_len: 8, rps: vec![] },
+                ],
+            }),
+            Pim::Assert(Assert { group: Ipv4Addr::new(239, 1, 1, 1), source: Ipv4Addr::new(10, 1, 1, 10), rpt: false, preference: 110, metric: 20 }),
+            Pim::Assert(Assert {
+                group: Ipv4Addr::new(239, 1, 1, 1),
+                source: Ipv4Addr::new(1, 1, 1, 1),
+                rpt: true,
+                preference: 0x7fff_ffff,
+                metric: u32::MAX,
+            }),
         ]
     }
 
@@ -373,6 +528,34 @@ mod tests {
         let null = Pim::Register { border: true, null: true, data: Vec::new() };
         assert_eq!(Pim::decode(&null.encode()).unwrap(), null);
         assert!(null.describe().contains("null"));
+    }
+
+    #[test]
+    fn a_bootstrap_message_has_the_rfc_layout() {
+        let m = all().into_iter().find(|m| matches!(m, Pim::Bootstrap(_))).unwrap();
+        let v = m.encode();
+        assert_eq!(v[0], 0x24);
+        // Header 4, tag 2, hash mask length, priority, then the BSR address (family 1, encoding 0).
+        assert_eq!(&v[4..6], &[0x12, 0x34]);
+        assert_eq!((v[6], v[7]), (30, 5));
+        assert_eq!(&v[8..14], &[1, 0, 10, 0, 0, 1]);
+        // The first group record: its mask length, then two rendezvous points counted twice.
+        assert_eq!(&v[14..18], &[1, 0, 0, 4]);
+        assert_eq!(&v[22..26], &[2, 2, 0, 0]);
+        // Rendezvous point record: address 6, holdtime 2, priority, reserved.
+        assert_eq!(&v[26..32], &[1, 0, 1, 1, 1, 1]);
+        assert_eq!((v[34], v[35]), (0, 0));
+        assert!(m.describe().contains("bootstrap from 10.0.0.1"));
+    }
+
+    #[test]
+    fn an_assert_carries_the_shared_tree_bit_on_the_preference() {
+        let a = Pim::Assert(Assert { group: Ipv4Addr::new(239, 1, 1, 1), source: Ipv4Addr::new(1, 1, 1, 1), rpt: true, preference: 5, metric: 9 });
+        let v = a.encode();
+        assert_eq!(v[0], 0x25);
+        assert_eq!(&v[18..22], &[0x80, 0, 0, 5]);
+        assert_eq!(&v[22..26], &[0, 0, 0, 9]);
+        assert!(a.describe().contains("assert"));
     }
 
     #[test]

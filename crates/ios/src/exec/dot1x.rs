@@ -1,6 +1,7 @@
 //! 802.1X on switch ports: `show dot1x`, `show dot1x all`, `show dot1x interface` and
 //! `dot1x re-authenticate interface`. The settings (`dot1x system-auth-control`,
-//! `authentication port-control`, the guest and auth-fail VLANs) are kept as console settings
+//! `authentication port-control`, `authentication host-mode|order|violation|periodic`, `mab`,
+//! the guest and auth-fail VLANs and the `dot1x timeout` values) are kept as console settings
 //! (`knobs`) and read by the simulator (`netlabcraft_sim::dot1x`).
 
 use std::fmt::Write as _;
@@ -15,6 +16,7 @@ fn status_text(v: &Verdict) -> String {
     match v {
         Verdict::Authorized(Via::Forced) => "AUTHORIZED (forced by the port control)".into(),
         Verdict::Authorized(Via::Authenticated) => "AUTHORIZED (the server accepted the login)".into(),
+        Verdict::Authorized(Via::Mab) => "AUTHORIZED (the server accepted the MAC address)".into(),
         Verdict::Authorized(Via::GuestVlan(v)) => format!("AUTHORIZED (guest VLAN {v}: nobody answered)"),
         Verdict::Authorized(Via::AuthFailVlan(v)) => format!("AUTHORIZED (auth-fail VLAN {v}: the server refused the login)"),
         Verdict::Unauthorized(why) => format!("UNAUTHORIZED ({why})"),
@@ -30,6 +32,9 @@ fn port_block(c: &Ctx, d: &Device, port: usize) -> Option<String> {
     let _ = writeln!(s, "  Port control:   {}", info.control.name());
     let _ = writeln!(s, "  Status:         {}", status_text(&info.verdict));
     let _ = writeln!(s, "  Login:          {}", info.phase);
+    let _ = writeln!(s, "  Host mode:      {}", info.mode.name());
+    let methods: Vec<&str> = dot1x::methods(d, port).iter().map(|m| m.name()).collect();
+    let _ = writeln!(s, "  Methods:        {} (checked by {})", methods.join(", "), info.method.name());
     if dot1x::open_access(d, port) {
         let _ = writeln!(s, "  Open access:    traffic passes before the login ends");
     }
@@ -40,6 +45,9 @@ fn port_block(c: &Ctx, d: &Device, port: usize) -> Option<String> {
         let _ = writeln!(s, "  Host address:   {m}");
     }
     let _ = writeln!(s, "  Access VLAN:    {}", c.sim.dot1x_vlan(d, port).unwrap_or(p.switchport.access_vlan));
+    if let Some(v) = info.assigned {
+        let _ = writeln!(s, "  Server VLAN:    {v} (named by the server in its accept)");
+    }
     if let Some(v) = dot1x::guest_vlan(d, port) {
         let _ = writeln!(s, "  Guest VLAN:     {v}");
     }
@@ -47,6 +55,19 @@ fn port_block(c: &Ctx, d: &Device, port: usize) -> Option<String> {
         let _ = writeln!(s, "  Auth-fail VLAN: {v}");
     }
     let _ = writeln!(s, "  EAPOL frames:   {} received, {} sent", info.rx, info.tx);
+    for h in &info.others {
+        let _ = writeln!(
+            s,
+            "  Host {}:  {} by {}{}",
+            h.mac,
+            if matches!(h.verdict, Verdict::Authorized(_)) { "authorized" } else { "unauthorized" },
+            h.method.name(),
+            if h.identity.is_empty() { String::new() } else { format!(" ({})", h.identity) }
+        );
+    }
+    for m in &info.violators {
+        let _ = writeln!(s, "  Violation:      {m} was turned away ({})", dot1x::breach(d, port).name());
+    }
     Some(s.trim_end().to_string())
 }
 
@@ -59,6 +80,7 @@ fn method_word(v: &Verdict) -> &'static str {
     match v {
         Verdict::Authorized(Via::Forced) => "forced",
         Verdict::Authorized(Via::Authenticated) => "dot1x",
+        Verdict::Authorized(Via::Mab) => "mab",
         Verdict::Authorized(Via::GuestVlan(_)) => "guest-vlan",
         Verdict::Authorized(Via::AuthFailVlan(_)) => "fail-vlan",
         Verdict::Unauthorized(_) => "-",
@@ -74,8 +96,14 @@ fn sessions_table(c: &Ctx, d: &Device) -> String {
         let mac = info.mac.map_or_else(|| "-".to_string(), |m| m.to_string());
         let who = if info.identity.is_empty() { "-" } else { info.identity.as_str() };
         let _ = writeln!(s, "{:<24} {:<16} {:<11} {:<13} {}", p.name, mac, method_word(&info.verdict), status, who);
+        for h in &info.others {
+            let status = if matches!(h.verdict, Verdict::Authorized(_)) { "Authorized" } else { "Unauthorized" };
+            let who = if h.identity.is_empty() { "-" } else { h.identity.as_str() };
+            let _ = writeln!(s, "{:<24} {:<16} {:<11} {:<13} {}", p.name, h.mac, method_word(&h.verdict), status, who);
+        }
     }
-    let _ = write!(s, "\nSession count = {}", ports.len());
+    let count: usize = ports.iter().map(|p| 1 + c.sim.dot1x_port(d, *p).map_or(0, |i| i.others.len())).sum();
+    let _ = write!(s, "\nSession count = {count}");
     s
 }
 

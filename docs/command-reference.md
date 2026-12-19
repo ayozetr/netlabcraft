@@ -552,9 +552,23 @@ Words may be abbreviated to any unambiguous prefix. `?` lists what can follow; T
 | `crypto ipsec profile WORD` | config | router | Define or edit the IPsec settings of a protected tunnel |
 | `no crypto ipsec profile WORD` | config | router | Delete an IPsec profile |
 | `tunnel protection ipsec profile WORD` |  | router | Protect this tunnel's packets with an IPsec profile |
+| `tunnel protection ipsec profile WORD shared` |  | router | Protect this tunnel's packets with an IPsec profile that tunnels from the same source share |
 | `no tunnel protection ipsec profile` |  | router | Send this tunnel's packets unprotected |
 | `no tunnel protection ipsec profile WORD` |  | router | Send this tunnel's packets unprotected |
 | `show crypto ipsec profile` | user, privileged | router | IPsec profiles and the tunnels they protect |
+| `crypto keyring NAME` | config | router | Define or edit a keyring of IKEv1 pre-shared keys |
+| `no crypto keyring NAME` | config | router | Delete a keyring |
+| `pre-shared-key address A.B.C.D [MASK] key KEY` |  | router | Pre-shared key for the peers in an address range |
+| `no pre-shared-key address A.B.C.D [MASK]` |  | router | Delete the key of an address range |
+| `crypto isakmp profile NAME` | config | router | Define or edit an ISAKMP profile |
+| `no crypto isakmp profile NAME` | config | router | Delete an ISAKMP profile |
+| `keyring NAME` |  | router | The keyring that holds the peers' keys |
+| `no keyring` |  | router | Use no keyring |
+| `match identity address A.B.C.D [MASK]` |  | router | Peers this profile accepts |
+| `no match identity address A.B.C.D [MASK]` |  | router | Stop accepting an address range |
+| `set isakmp-profile NAME` |  | router | Take the peer's key from an ISAKMP profile |
+| `no set isakmp-profile` |  | router | Back to the global keys |
+| `show crypto isakmp profile` | user, privileged | router | ISAKMP profiles and their keyrings |
 | `class-map [match-all\|match-any] NAME` | config | router, switch | Define or edit a traffic class |
 | `no class-map [match-all\|match-any] NAME` | config | router, switch | Delete a traffic class |
 | `policy-map NAME` | config | router, switch | Define or edit what happens to each class |
@@ -1970,14 +1984,14 @@ Words may be abbreviated to any unambiguous prefix. `?` lists what can follow; T
 | `show spanning-tree brief` | user, privileged | switch | One line per VLAN: the root, its cost, the root port and how many ports forward, learn or block |
 | `show spanning-tree detail` | user, privileged | switch | Every VLAN's tree, port by port |
 | `show spanning-tree interface <interface>` | user, privileged | switch | One port's role and state in every VLAN, and its protection settings (`detail` after the port: each VLAN in full) |
-| `errdisable recovery cause {bpduguard\|psecure-violation\|dhcp-rate-limit\|arp-inspection\|storm-control\|udld\|all}` | config | switch | Bring ports shut for this reason back by themselves |
-| `no errdisable recovery cause {bpduguard\|psecure-violation\|dhcp-rate-limit\|arp-inspection\|storm-control\|udld\|all}` | config | switch | Ports shut for this reason wait for shutdown / no shutdown |
+| `errdisable recovery cause {bpduguard\|psecure-violation\|dhcp-rate-limit\|arp-inspection\|storm-control\|udld\|security-violation\|all}` | config | switch | Bring ports shut for this reason back by themselves |
+| `no errdisable recovery cause {bpduguard\|psecure-violation\|dhcp-rate-limit\|arp-inspection\|storm-control\|udld\|security-violation\|all}` | config | switch | Ports shut for this reason wait for shutdown / no shutdown |
 | `errdisable recovery interval <30-86400>` | config | switch | Seconds before an err-disabled port comes back |
 | `no errdisable recovery interval` | config | switch | Back to 300 seconds |
 | `show interfaces status err-disabled` | user, privileged | switch | Err-disabled ports and why |
 | `show errdisable recovery` | user, privileged | switch | Which causes recover by themselves, and when |
-| `errdisable detect cause {bpduguard\|psecure-violation\|dhcp-rate-limit\|arp-inspection\|storm-control\|udld\|all}` | config | switch | Shut ports for this cause again (detection is on unless turned off) |
-| `no errdisable detect cause {bpduguard\|psecure-violation\|dhcp-rate-limit\|arp-inspection\|storm-control\|udld\|all}` | config | switch | Stop shutting ports for this cause: the frame is still dropped, the port stays up |
+| `errdisable detect cause {bpduguard\|psecure-violation\|dhcp-rate-limit\|arp-inspection\|storm-control\|udld\|security-violation\|all}` | config | switch | Shut ports for this cause again (detection is on unless turned off) |
+| `no errdisable detect cause {bpduguard\|psecure-violation\|dhcp-rate-limit\|arp-inspection\|storm-control\|udld\|security-violation\|all}` | config | switch | Stop shutting ports for this cause: the frame is still dropped, the port stays up |
 | `show errdisable detect` | user, privileged | switch | Which causes shut a port |
 | `monitor session <1-66> source interface <interfaces> [both\|rx\|tx]` | config | switch | Copy the frames that enter or leave these ports (ranges such as `fa0/1 - 3, fa0/5` work) to the session's destination |
 | `monitor session <1-66> source vlan <1-4094>[,-] [both\|rx\|tx]` | config | switch | Copy the frames of these VLANs, on every port, to the session's destination |
@@ -2397,6 +2411,12 @@ Words may be abbreviated to any unambiguous prefix. `?` lists what can follow; T
 | `no dot1x timeout supp-timeout` | interface | switch | Back to 30 seconds |
 | `dot1x timeout server-timeout <1-65535>` | interface | switch | Seconds the switch waits for the RADIUS server to answer |
 | `no dot1x timeout server-timeout` | interface | switch | Back to 30 seconds |
+| `dot1x timeout reauth-period <1-65535>` | interface | switch | Seconds before an accepted host logs in again (with authentication periodic) |
+| `no dot1x timeout reauth-period` | interface | switch | Back to 3600 seconds |
+| `authentication periodic` | interface | switch | Hosts that were accepted log in again after the re-authentication period |
+| `no authentication periodic` | interface | switch | An accepted host stays accepted |
+| `mab` | interface | switch | Check a host that has no supplicant by its MAC address (MAC authentication bypass) |
+| `no mab` | interface | switch | No MAC authentication bypass on this port |
 | `show dot1x` | user, privileged | switch | Whether 802.1X is on and how many ports it controls |
 | `show dot1x all` | user, privileged | switch | Every port 802.1X controls and who is logged in on it |
 | `show dot1x interface <interface>` | user, privileged | switch | One port's 802.1X state |
@@ -2466,6 +2486,22 @@ Words may be abbreviated to any unambiguous prefix. `?` lists what can follow; T
 | `show mpls ldp neighbor` | user, privileged | router | The routers on the other end of an interface that runs MPLS |
 | `show mpls ldp bindings` | user, privileged | router | The label each prefix has here and at each neighbour |
 | `show mpls forwarding-table` | user, privileged | router | What this router does with each incoming label |
+| `ip pim rp-address A.B.C.D override` | config | router, switch | The rendezvous point for every group, even when the bootstrap router announces another |
+| `ip pim rp-address A.B.C.D ACL override` | config | router, switch | The rendezvous point for the groups a standard access list permits, even when the bootstrap router announces another |
+| `ip pim bsr-candidate <interface> [<0-32> [<0-255>]]` | config | router, switch | Stand for bootstrap router with the address of an interface, a hash mask length and a priority (the higher wins) |
+| `no ip pim bsr-candidate` | config | router, switch | No longer stand for bootstrap router |
+| `no ip pim bsr-candidate <interface>` | config | router, switch | No longer stand for bootstrap router |
+| `ip pim rp-candidate <interface> [group-list ACL] [priority <0-255>]` | config | router, switch | Offer the address of an interface to the bootstrap router as a rendezvous point (the lower priority wins) |
+| `no ip pim rp-candidate` | config | router, switch | Stop offering a rendezvous point |
+| `no ip pim rp-candidate <interface>` | config | router, switch | Stop offering a rendezvous point |
+| `ip pim ssm default` | config | router, switch | Source-specific multicast for 232.0.0.0/8: no rendezvous point, trees towards the source only |
+| `ip pim ssm range ACL` | config | router, switch | Source-specific multicast for the groups a standard access list permits |
+| `no ip pim ssm` | config | router, switch | No source-specific range |
+| `no ip pim ssm [default\|range ACL]` | config | router, switch | No source-specific range |
+| `ip pim spt-threshold infinity` | config | router, switch | Last-hop routers stay on the shared tree (kept: the simulator switches at the first packet) |
+| `ip pim spt-threshold infinity group-list ACL` | config | router, switch | Last-hop routers stay on the shared tree for the groups a list permits (kept: the simulator switches at the first packet) |
+| `no ip pim spt-threshold` | config | router, switch | Switch to the shortest-path tree at the first packet |
+| `show ip pim bsr-router` | user, privileged | router, switch | The bootstrap router and the rendezvous points it announces |
 
 ## Host shell (PCs and servers)
 

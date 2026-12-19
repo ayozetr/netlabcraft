@@ -1089,6 +1089,8 @@ pub fn compute_seeded(t: &Topology, seeds: &crate::redist::Seeds) -> OspfState {
 pub fn fingerprint(t: &Topology) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    // The static routes VPN sessions inject (`reverse-route`) may be redistributed.
+    crate::redist::session_routes_hash().hash(&mut h);
     for l in &t.links {
         (l.a.device, l.a.port, l.b.device, l.b.port).hash(&mut h);
     }
