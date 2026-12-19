@@ -152,3 +152,17 @@ fn without_the_vpnv4_family_no_route_is_exchanged() {
     assert!(!table.contains("10.2.2.0/24"), "{table}");
     assert!(n.lab.try_run(n.pe1, "show ip bgp vpnv4 vrf NOPE").starts_with("% VRF NOPE"));
 }
+
+#[test]
+fn a_session_without_extended_communities_exchanges_nothing_and_survives_a_replay() {
+    let mut n = net("route-target import 65000:1\n");
+    n.lab.run(n.pe2, "en\nconf t\nrouter bgp 65000\naddress-family vpnv4\nno neighbor 1.1.1.1 send-community extended\nend");
+    n.lab.sim.run_for(&n.lab.t, 10_000_000);
+    let run = n.lab.run(n.pe2, "show running-config");
+    assert!(run.contains("  no neighbor 1.1.1.1 send-community extended\n"), "{run}");
+    let table = n.lab.run(n.pe1, "show ip bgp vpnv4 all");
+    assert!(!table.contains("10.2.2.0/24"), "{table}");
+    // Typing the running configuration back keeps the setting.
+    n.lab.run(n.pe2, "en\nconf t\nrouter bgp 65000\naddress-family vpnv4\nneighbor 1.1.1.1 activate\nno neighbor 1.1.1.1 send-community extended\nend");
+    assert!(n.lab.run(n.pe2, "show running-config").contains("  no neighbor 1.1.1.1 send-community extended\n"));
+}

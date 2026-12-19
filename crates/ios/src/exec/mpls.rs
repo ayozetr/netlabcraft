@@ -232,8 +232,12 @@ pub(crate) fn bgp_lines(s: &mut String, b: &Bgp) {
     let _ = writeln!(s, " address-family vpnv4");
     for n in on {
         let _ = writeln!(s, "  neighbor {} activate", n.addr);
+        // Activating a neighbour turns extended communities on, so a replay needs the `no` line to
+        // keep a session that switched them off.
         if n.vpnv4_extended {
             let _ = writeln!(s, "  neighbor {} send-community extended", n.addr);
+        } else {
+            let _ = writeln!(s, "  no neighbor {} send-community extended", n.addr);
         }
     }
     let _ = writeln!(s, " exit-address-family");
