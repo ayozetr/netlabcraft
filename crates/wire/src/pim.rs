@@ -392,6 +392,8 @@ impl Pim {
                     let g = read_group(body, at)?;
                     let mask_len = body.get(at + 3).copied().ok_or_else(t)?;
                     let n = usize::from(body.get(at + 8).copied().ok_or_else(t)?);
+                    // The whole record must be there: cut-off zeros leave the checksum unchanged.
+                    body.get(at + 11).ok_or_else(t)?;
                     at += 12;
                     let mut rps = Vec::new();
                     for _ in 0..n {
@@ -400,6 +402,7 @@ impl Pim {
                             holdtime: be16(body, at + 6).ok_or_else(t)?,
                             priority: body.get(at + 8).copied().ok_or_else(t)?,
                         });
+                        body.get(at + 9).ok_or_else(t)?;
                         at += 10;
                     }
                     groups.push(BsrGroup { group: g, mask_len, rps });
