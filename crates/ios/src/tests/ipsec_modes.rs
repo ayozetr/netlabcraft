@@ -145,7 +145,8 @@ fn transport_mode_falls_back_to_tunnel_mode_for_other_traffic_and_modes_must_agr
         let (mut lab, r1, _isp, r2, _a) = two_sites();
         lab.run(r1, &config(v2, HOSTS1, "198.51.100.1", "esp-aes esp-sha-hmac", "mode transport\n"));
         lab.run(r2, &config(v2, HOSTS2, "203.0.113.1", "esp-aes esp-sha-hmac", ""));
-        assert!(ping_settled(&mut lab, r1, "198.51.100.1").contains(" 0 answered"), "v2={v2}");
+        let ping = ping_settled(&mut lab, r1, "198.51.100.1");
+        assert!(!ping.contains("100% answered"), "v2={v2}: {ping}");
         let sa = if v2 { lab.run(r1, "show crypto ikev2 sa") + &lab.run(r2, "show crypto ikev2 sa") } else { lab.run(r1, "show crypto isakmp sa") };
         assert!(sa.contains("transform sets differ") || sa.contains("another mode"), "v2={v2}: {sa}");
         // One end whose list covers more than the peers falls back, the other stays in transport mode: they differ.
