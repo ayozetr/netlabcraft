@@ -32,6 +32,19 @@ fn name_ok(text: &str) -> Result<String, String> {
     Ok(text.to_string())
 }
 
+/// Why tunnel `n` cannot be protected from `src`: another protected tunnel starts from the same
+/// source and the two do not both say `shared` (one IPsec SA database cannot tell them apart).
+fn source_clash(d: &netlabcraft_model::Device, n: u32, src: Option<&TunnelSource>, shared: bool) -> Result<(), String> {
+    let Some(src) = src else { return Ok(()) };
+    match d.tunnels.iter().find(|t| t.number != n && t.protection.is_some() && t.source.as_ref() == Some(src) && !(shared && t.protection_shared)) {
+        Some(other) => Err(format!(
+            "% Tunnel{} is already protected from the same tunnel source: give `shared` to every protected tunnel that starts there",
+            other.number
+        )),
+        None => Ok(()),
+    }
+}
+
 /// `interface Tunnel N`.
 pub(super) fn enter_tunnel(c: &mut Ctx, n: u32) -> R {
     router_only(c)?;
@@ -137,6 +150,7 @@ fn new_entry(map: &str, seq: u32, template: bool, dynamic_ref: Option<String>) -
         transform_set: None,
         acl: None,
         ikev2_profile: None,
+        isakmp_profile: None,
         lifetime: Default::default(),
         template,
         dynamic_ref,
@@ -210,6 +224,11 @@ pub(super) fn command(c: &mut Ctx, id: Id, args: &[String]) -> R {
                 d.port_index(&parsed.port_name()).ok_or_else(|| format!("% {} has no interface {}", d.name, parsed.port_name()))?;
                 TunnelSource::Interface(parsed.to_string())
             };
+            let (protected, shared) =
+                c.d()?.tunnels.iter().find(|t| t.number == n).map_or((false, false), |t| (t.protection.is_some(), t.protection_shared));
+            if protected {
+                source_clash(c.d()?, n, Some(&src), shared)?;
+            }
             c.dm()?.tunnel_mut(n).ok_or("% Too many tunnel interfaces")?.source = Some(src);
             Ok(String::new())
         }
@@ -693,14 +712,21 @@ pub(super) fn command(c: &mut Ctx, id: Id, args: &[String]) -> R {
             crypto.profiles.retain(|p| p.name != name);
             if crypto.profiles.len() == before { Err(format!("% There is no IPsec profile {name}")) } else { Ok(String::new()) }
         }
-        Id::TunnelProtection | Id::NoTunnelProtection => {
+        Id::TunnelProtection | Id::TunnelProtectionShared | Id::NoTunnelProtection => {
             let Mode::Tunnel(n) = c.cli.mode else { return Err("% Not in a tunnel interface".into()) };
-            let name = if id == Id::TunnelProtection { Some(name_ok(arg(0))?) } else { None };
+            let shared = id == Id::TunnelProtectionShared;
+            let name = if id == Id::NoTunnelProtection { None } else { Some(name_ok(arg(0))?) };
+            if name.is_some() {
+                let src = c.d()?.tunnels.iter().find(|t| t.number == n).and_then(|t| t.source.clone());
+                source_clash(c.d()?, n, src.as_ref(), shared)?;
+            }
             let note = match &name {
                 Some(p) if c.d()?.crypto.profile(p).is_none() => format!("Note: IPsec profile {p} does not exist yet (`crypto ipsec profile`)"),
                 _ => String::new(),
             };
-            c.dm()?.tunnel_mut(n).ok_or("% Too many tunnel interfaces")?.protection = name;
+            let tun = c.dm()?.tunnel_mut(n).ok_or("% Too many tunnel interfaces")?;
+            tun.protection = name;
+            tun.protection_shared = shared;
             Ok(note)
         }
         Id::ShowCryptoIpsecProfile => Ok(render::ipsec_profiles(c.d()?)),

@@ -1,6 +1,6 @@
 # Protocol and command parity
 
-> **Last reviewed:** 2026-12-19 · **Last updated:** 2026-12-19 · **Change:** minor (`tunnel source` takes a loopback's interface name) · **Target:** Cisco Packet Tracer 9.0 (as used in CCNA courses)
+> **Last reviewed:** 2026-12-19 · **Last updated:** 2026-12-19 · **Change:** minor (`tunnel protection ipsec profile NAME shared`) · **Target:** Cisco Packet Tracer 9.0 (as used in CCNA courses)
 
 What the simulated devices do, protocol by protocol, against the reference app. Part of
 [target-app-parity.md](target-app-parity.md). Behaviour comes from the standards named in each
@@ -161,6 +161,7 @@ console command is listed in [`command-reference.md`](command-reference.md) (gen
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-19 | minor | Narrowed (item 2): `tunnel protection ipsec profile NAME shared`. Two protected tunnels that start from one source are refused unless both say `shared` (at `tunnel protection` and at `tunnel source`); `shared` shows in the running configuration, in `show crypto ipsec profile` and in `show crypto ipsec sa` (the tunnels that share an SA are listed together). Left: `set isakmp-profile` and the transport-to-tunnel fallback; two sources are compared as typed (a loopback's name against its address is two sources). |
 | 2026-12-19 | minor | Narrowed (item 2): `tunnel source Loopback0` (the interface name, as well as its address) starts a protected tunnel from a loopback; a loopback that does not exist is refused. Left: `shared`, `set isakmp-profile` and the transport-to-tunnel fallback. |
 | 2026-12-18 | minor | IPsec: `tunnel mode ipsec ipv4` (ESP in tunnel mode straight from the tunnel source to its destination, no GRE header, any-to-any IKEv2 selectors, tunnel-mode transform sets only), a protected tunnel that starts from a loopback address, and an IKEv2 AH child SA of an AH-and-ESP bundle renewed with a key exchange under `set pfs`. |
 | 2026-12-18 | minor | CDP version 2 and VTP summary and subset advertisements are real frames (`netlabcraft_wire::cdp`, `vtp`), in the event list and in exported captures; the pcap test requires them. |

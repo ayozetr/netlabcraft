@@ -1673,6 +1673,7 @@ pub enum Id {
     ShowRpf,
     ShowAuthSessions,
     ShowAuthSessionsInterface,
+    TunnelProtectionShared,
 }
 
 use Tok::{Arg, K, Rest};
@@ -2557,6 +2558,13 @@ pub static SPECS: &[Spec] = &[
         Modes::ROUTER,
         [K("tunnel"), K("protection"), K("ipsec"), K("profile"), Arg("WORD")],
         "Protect this tunnel's packets with an IPsec profile"
+    ),
+    spec!(
+        TunnelProtectionShared,
+        Modes::TUNNEL,
+        Modes::ROUTER,
+        [K("tunnel"), K("protection"), K("ipsec"), K("profile"), Arg("WORD"), K("shared")],
+        "Protect this tunnel's packets with an IPsec profile that tunnels from the same source share"
     ),
     spec!(
         NoTunnelProtection,

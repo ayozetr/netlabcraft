@@ -42,6 +42,10 @@ pub struct Tunnel {
     /// IPsec with the settings of that profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protection: Option<String>,
+    /// `tunnel protection ipsec profile NAME shared`: this tunnel's source address may be the
+    /// source of other protected tunnels, which then share one IPsec SA database.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub protection_shared: bool,
     /// `tunnel mode ipsec ipv4`: the packet is protected by IPsec in tunnel mode with no GRE
     /// header (an IPsec virtual tunnel interface).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -115,6 +119,10 @@ pub struct CryptoMapEntry {
     /// `set ikev2-profile NAME`: negotiate with IKEv2 instead of IKEv1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ikev2_profile: Option<String>,
+    /// `set isakmp-profile NAME`: the IKEv1 peer must match this ISAKMP profile and the
+    /// pre-shared key comes from its keyring.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isakmp_profile: Option<String>,
     /// `set security-association lifetime seconds|kilobytes N` (the global values otherwise).
     #[serde(default, skip_serializing_if = "SaLifetime::is_unset")]
     pub lifetime: SaLifetime,
@@ -159,11 +167,70 @@ pub struct IpsecProfile {
     /// `set ikev2-profile NAME`: negotiate with IKEv2 instead of IKEv1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ikev2_profile: Option<String>,
+    /// `set isakmp-profile NAME`: the IKEv1 peer must match this ISAKMP profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isakmp_profile: Option<String>,
 }
 
 impl IpsecProfile {
     pub fn new(name: &str) -> IpsecProfile {
-        IpsecProfile { name: name.to_string(), transform_set: None, pfs: None, lifetime: SaLifetime::default(), ikev2_profile: None }
+        IpsecProfile {
+            name: name.to_string(),
+            transform_set: None,
+            pfs: None,
+            lifetime: SaLifetime::default(),
+            ikev2_profile: None,
+            isakmp_profile: None,
+        }
+    }
+}
+
+/// Whether `peer` is inside the network `addr`/`mask`.
+fn covers(addr: Ipv4Addr, mask: Ipv4Addr, peer: Ipv4Addr) -> bool {
+    u32::from(addr) & u32::from(mask) == u32::from(peer) & u32::from(mask)
+}
+
+/// `crypto keyring NAME`: IKEv1 pre-shared keys by peer address.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Keyring {
+    pub name: String,
+    /// `pre-shared-key address A.B.C.D [MASK] key KEY`: (address, mask, key), in the order typed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<(Ipv4Addr, Ipv4Addr, String)>,
+}
+
+impl Keyring {
+    pub fn new(name: &str) -> Keyring {
+        Keyring { name: name.to_string(), keys: Vec::new() }
+    }
+
+    /// The key for a peer: of the lines that cover it, the one with the longest mask.
+    pub fn key_for(&self, peer: Ipv4Addr) -> Option<&str> {
+        self.keys.iter().filter(|(a, m, _)| covers(*a, *m, peer)).max_by_key(|(_, m, _)| u32::from(*m).count_ones()).map(|(_, _, k)| k.as_str())
+    }
+}
+
+/// `crypto isakmp profile NAME`: which IKEv1 peers a crypto map entry or an IPsec profile
+/// accepts and where their pre-shared keys are.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IsakmpProfile {
+    pub name: String,
+    /// `keyring NAME`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyring: Option<String>,
+    /// `match identity address A.B.C.D [MASK]`: (address, mask).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote: Vec<(Ipv4Addr, Ipv4Addr)>,
+}
+
+impl IsakmpProfile {
+    pub fn new(name: &str) -> IsakmpProfile {
+        IsakmpProfile { name: name.to_string(), keyring: None, remote: Vec::new() }
+    }
+
+    /// Whether a peer's identity (its address) matches this profile.
+    pub fn matches(&self, peer: Ipv4Addr) -> bool {
+        self.remote.iter().any(|(a, m)| covers(*a, *m, peer))
     }
 }
 
@@ -214,6 +281,12 @@ pub struct Crypto {
     /// `crypto ipsec profile NAME`, in the order they were made.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub profiles: Vec<IpsecProfile>,
+    /// `crypto keyring NAME`, in the order they were made.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keyrings: Vec<Keyring>,
+    /// `crypto isakmp profile NAME`, in the order they were made.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub isakmp_profiles: Vec<IsakmpProfile>,
     /// `crypto map NAME` on an interface: interface name → map name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub applied: BTreeMap<String, String>,
@@ -535,6 +608,26 @@ impl Crypto {
         self.transform_sets.iter().find(|t| t.name == name)
     }
 
+    pub fn keyring(&self, name: &str) -> Option<&Keyring> {
+        self.keyrings.iter().find(|k| k.name == name)
+    }
+
+    pub fn isakmp_profile(&self, name: &str) -> Option<&IsakmpProfile> {
+        self.isakmp_profiles.iter().find(|p| p.name == name)
+    }
+
+    /// The IKEv1 pre-shared key an entry uses for a peer. An entry with `set isakmp-profile`
+    /// accepts only peers that match the profile and reads the key from its keyring (`Ok(None)`:
+    /// the keyring has none for this peer); any other entry uses the global keys.
+    pub fn entry_key(&self, e: Option<&CryptoMapEntry>, peer: Ipv4Addr) -> Result<Option<&str>, String> {
+        let Some(name) = e.and_then(|e| e.isakmp_profile.as_deref()) else { return Ok(self.key_for(peer)) };
+        let prof = self.isakmp_profile(name).ok_or_else(|| format!("ISAKMP profile {name} does not exist"))?;
+        if !prof.matches(peer) {
+            return Err(format!("peer {peer} does not match ISAKMP profile {name} (`match identity address`)"));
+        }
+        Ok(prof.keyring.as_deref().and_then(|k| self.keyring(k)).and_then(|k| k.key_for(peer)))
+    }
+
     pub fn profile(&self, name: &str) -> Option<&IpsecProfile> {
         self.profiles.iter().find(|p| p.name == name)
     }
@@ -553,6 +646,7 @@ impl Crypto {
             transform_set: prof.transform_set.clone(),
             acl: None,
             ikev2_profile: prof.ikev2_profile.clone(),
+            isakmp_profile: prof.isakmp_profile.clone(),
             lifetime: prof.lifetime,
             template: false,
             dynamic_ref: None,
@@ -588,6 +682,14 @@ impl Crypto {
             p.pfs = p.pfs.filter(|g| PFS_GROUPS.contains(g));
         }
         self.profiles.truncate(MAX_CRYPTO);
+        self.keyrings.truncate(MAX_CRYPTO);
+        for k in &mut self.keyrings {
+            k.keys.truncate(MAX_CRYPTO);
+        }
+        self.isakmp_profiles.truncate(MAX_CRYPTO);
+        for p in &mut self.isakmp_profiles {
+            p.remote.truncate(MAX_CRYPTO);
+        }
         self.policies.truncate(MAX_CRYPTO);
         self.keys.truncate(MAX_CRYPTO);
         self.transform_sets.truncate(MAX_CRYPTO);

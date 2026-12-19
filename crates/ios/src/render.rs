@@ -3385,7 +3385,7 @@ fn vpn_config(s: &mut String, d: &Device) {
             let _ = writeln!(s, " tunnel mode ipsec ipv4");
         }
         if let Some(p) = &t.protection {
-            let _ = writeln!(s, " tunnel protection ipsec profile {p}");
+            let _ = writeln!(s, " tunnel protection ipsec profile {p}{}", if t.protection_shared { " shared" } else { "" });
         }
         crate::exec::qos::service_policy_lines(s, d, &t.name());
         crate::exec::security::iface_lines(s, d, &t.name());
@@ -3631,7 +3631,18 @@ pub fn crypto_ipsec_sa(sim: &Sim, d: &Device) -> String {
             if sa.iface.is_empty() { String::new() } else { format!(", interface {}", sa.iface) }
         );
         if let Some(tun) = protected_tunnel(d, &sa.map) {
-            let _ = writeln!(s, "  Tunnel protection on {}: IPsec profile {}", tun.name(), tun.protection.as_deref().unwrap_or_default());
+            let sharing: Vec<String> = if tun.protection_shared {
+                d.tunnels
+                    .iter()
+                    .filter(|t| t.protection_shared && t.protection == tun.protection && t.source == tun.source && t.destination == tun.destination)
+                    .map(|t| t.name())
+                    .collect()
+            } else {
+                vec![tun.name()]
+            };
+            let shared = if tun.protection_shared { " (shared SA database)" } else { "" };
+            let _ =
+                writeln!(s, "  Tunnel protection on {}{shared}: IPsec profile {}", sharing.join(", "), tun.protection.as_deref().unwrap_or_default());
         } else if !sa.map.is_empty() {
             let _ = writeln!(s, "  Crypto map {} entry {}", sa.map, sa.seq);
         }
@@ -3749,7 +3760,12 @@ pub fn ipsec_profiles(d: &Device) -> String {
         let kb = p.lifetime.kilobytes.or(c.sa_lifetime.kilobytes).unwrap_or(netlabcraft_model::vpn::DEFAULT_SA_KILOBYTES);
         let _ = writeln!(s, "  Lifetime: {secs} seconds, {kb} kilobytes");
         let _ = writeln!(s, "  Negotiated with: {}", p.ikev2_profile.as_deref().map_or("IKEv1".to_string(), |v| format!("IKEv2 profile {v}")));
-        let on: Vec<String> = d.tunnels.iter().filter(|t| t.protection.as_deref() == Some(p.name.as_str())).map(|t| t.name()).collect();
+        let on: Vec<String> = d
+            .tunnels
+            .iter()
+            .filter(|t| t.protection.as_deref() == Some(p.name.as_str()))
+            .map(|t| if t.protection_shared { format!("{} (shared)", t.name()) } else { t.name() })
+            .collect();
         let _ = writeln!(s, "  Protects: {}", if on.is_empty() { "no tunnel".to_string() } else { on.join(", ") });
     }
     s.trim_end().to_string()

@@ -552,6 +552,7 @@ Words may be abbreviated to any unambiguous prefix. `?` lists what can follow; T
 | `crypto ipsec profile WORD` | config | router | Define or edit the IPsec settings of a protected tunnel |
 | `no crypto ipsec profile WORD` | config | router | Delete an IPsec profile |
 | `tunnel protection ipsec profile WORD` |  | router | Protect this tunnel's packets with an IPsec profile |
+| `tunnel protection ipsec profile WORD shared` |  | router | Protect this tunnel's packets with an IPsec profile that tunnels from the same source share |
 | `no tunnel protection ipsec profile` |  | router | Send this tunnel's packets unprotected |
 | `no tunnel protection ipsec profile WORD` |  | router | Send this tunnel's packets unprotected |
 | `show crypto ipsec profile` | user, privileged | router | IPsec profiles and the tunnels they protect |

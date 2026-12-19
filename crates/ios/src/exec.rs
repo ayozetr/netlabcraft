@@ -2791,6 +2791,7 @@ fn dispatch_line(t: &mut Topology, sim: &mut Sim, dev: DeviceId, cli: &mut Cli, 
         | Id::IpsecProfile
         | Id::NoIpsecProfile
         | Id::TunnelProtection
+        | Id::TunnelProtectionShared
         | Id::NoTunnelProtection
         | Id::ShowCryptoIpsecProfile
         | Id::ShowCryptoIsakmpPolicy
