@@ -27,11 +27,20 @@ pub enum ErrCause {
     StormControl,
     /// UDLD found a link that works in one direction only.
     Udld,
+    /// 802.1X saw a second host on a single-host port (`authentication violation shutdown`).
+    SecurityViolation,
 }
 
 impl ErrCause {
-    pub const ALL: [ErrCause; 6] =
-        [ErrCause::Bpduguard, ErrCause::DhcpRateLimit, ErrCause::ArpInspection, ErrCause::PsecureViolation, ErrCause::StormControl, ErrCause::Udld];
+    pub const ALL: [ErrCause; 7] = [
+        ErrCause::Bpduguard,
+        ErrCause::DhcpRateLimit,
+        ErrCause::ArpInspection,
+        ErrCause::PsecureViolation,
+        ErrCause::StormControl,
+        ErrCause::Udld,
+        ErrCause::SecurityViolation,
+    ];
 
     /// The keyword `errdisable recovery cause` takes.
     pub fn name(self) -> &'static str {
@@ -42,6 +51,7 @@ impl ErrCause {
             ErrCause::ArpInspection => "arp-inspection",
             ErrCause::StormControl => "storm-control",
             ErrCause::Udld => "udld",
+            ErrCause::SecurityViolation => "security-violation",
         }
     }
 

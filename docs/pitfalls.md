@@ -1,6 +1,6 @@
 # Pitfalls
 
-> **Last reviewed:** 2026-12-18 · **Last updated:** 2026-12-18 · **Change:** minor (CDP and VTP are on the wire, so the pcap test requires them) · earlier: minor (the pcap test checks file type, checksums and protocols, and fires one PDU per application)
+> **Last reviewed:** 2026-12-19 · **Last updated:** 2026-12-19 · **Change:** minor (a new errdisable cause is edited in six places; CDP and VTP are on the wire, so the pcap test requires them) · earlier: minor (the pcap test checks file type, checksums and protocols, and fires one PDU per application)
 
 Mistakes already made here, and the rule that stops each one. Read this before your first change; when you make a
 new mistake worth not repeating, add it in the same change.
@@ -66,6 +66,11 @@ new mistake worth not repeating, add it in the same change.
   notice since they read the running configuration, where the knob wrote the same line back. Search the grammar for the
   words of a new command (`grep 'K("udld")'`), remove the `Knob` rows it replaces (and their rows in
   `docs/command-reference.md`), and test the effect, not the echo.
+- **A new errdisable cause is edited in six places, and the compiler finds one.** `ErrCause::SecurityViolation` needed its
+  name and its slot in `ErrCause::ALL` (`model/src/l2sec.rs`), the words of `cause_words` (the only exhaustive `match`), the
+  two "is not a cause" messages in `exec/l2sec.rs`, the four `Arg("{bpduguard|…|all}")` lists of `errdisable detect|recovery
+  cause` in the grammar, and their rows in `docs/command-reference.md`. Search for an existing cause (`grep udld`) in the
+  grammar, the exec code and the docs before you trust the build.
 - **A device with VRFs keeps the VRFs' interfaces out of `l3_ifaces`.** `netlabcraft_sim::l3_ifaces` is the global table
   (every protocol, local address and control sender reads it); `l3_ifaces_all` marks each interface with its VRF and is for
   the code that must see them (frame reception, ARP, local delivery). A VRF's routes come from a simulation of its own
@@ -231,6 +236,7 @@ new mistake worth not repeating, add it in the same change.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-19 | minor | A new errdisable cause (`security-violation`, from 802.1X) is edited in six places. |
 | 2026-12-18 | minor | CDP and VTP advertisements are on the wire and the pcap test requires them; link-local group addresses include CDP's, which switches take and never flood. |
 | 2026-11-20 | minor | The pcap test also checks the file type and every checksum, lists the protocols `tshark` recognises per lab, fires one PDU per application and types IPv6 pings; VTP and CDP put no frames on the wire. |
 | 2026-11-19 | minor | The pcap test now types traffic (ping, tracert, NAT and ACL, DNS, DHCP) into five labs and reads nine more; the CAPWAP Frame Control byte order it found. |

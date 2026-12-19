@@ -1970,14 +1970,14 @@ Words may be abbreviated to any unambiguous prefix. `?` lists what can follow; T
 | `show spanning-tree brief` | user, privileged | switch | One line per VLAN: the root, its cost, the root port and how many ports forward, learn or block |
 | `show spanning-tree detail` | user, privileged | switch | Every VLAN's tree, port by port |
 | `show spanning-tree interface <interface>` | user, privileged | switch | One port's role and state in every VLAN, and its protection settings (`detail` after the port: each VLAN in full) |
-| `errdisable recovery cause {bpduguard\|psecure-violation\|dhcp-rate-limit\|arp-inspection\|storm-control\|udld\|all}` | config | switch | Bring ports shut for this reason back by themselves |
-| `no errdisable recovery cause {bpduguard\|psecure-violation\|dhcp-rate-limit\|arp-inspection\|storm-control\|udld\|all}` | config | switch | Ports shut for this reason wait for shutdown / no shutdown |
+| `errdisable recovery cause {bpduguard\|psecure-violation\|dhcp-rate-limit\|arp-inspection\|storm-control\|udld\|security-violation\|all}` | config | switch | Bring ports shut for this reason back by themselves |
+| `no errdisable recovery cause {bpduguard\|psecure-violation\|dhcp-rate-limit\|arp-inspection\|storm-control\|udld\|security-violation\|all}` | config | switch | Ports shut for this reason wait for shutdown / no shutdown |
 | `errdisable recovery interval <30-86400>` | config | switch | Seconds before an err-disabled port comes back |
 | `no errdisable recovery interval` | config | switch | Back to 300 seconds |
 | `show interfaces status err-disabled` | user, privileged | switch | Err-disabled ports and why |
 | `show errdisable recovery` | user, privileged | switch | Which causes recover by themselves, and when |
-| `errdisable detect cause {bpduguard\|psecure-violation\|dhcp-rate-limit\|arp-inspection\|storm-control\|udld\|all}` | config | switch | Shut ports for this cause again (detection is on unless turned off) |
-| `no errdisable detect cause {bpduguard\|psecure-violation\|dhcp-rate-limit\|arp-inspection\|storm-control\|udld\|all}` | config | switch | Stop shutting ports for this cause: the frame is still dropped, the port stays up |
+| `errdisable detect cause {bpduguard\|psecure-violation\|dhcp-rate-limit\|arp-inspection\|storm-control\|udld\|security-violation\|all}` | config | switch | Shut ports for this cause again (detection is on unless turned off) |
+| `no errdisable detect cause {bpduguard\|psecure-violation\|dhcp-rate-limit\|arp-inspection\|storm-control\|udld\|security-violation\|all}` | config | switch | Stop shutting ports for this cause: the frame is still dropped, the port stays up |
 | `show errdisable detect` | user, privileged | switch | Which causes shut a port |
 | `monitor session <1-66> source interface <interfaces> [both\|rx\|tx]` | config | switch | Copy the frames that enter or leave these ports (ranges such as `fa0/1 - 3, fa0/5` work) to the session's destination |
 | `monitor session <1-66> source vlan <1-4094>[,-] [both\|rx\|tx]` | config | switch | Copy the frames of these VLANs, on every port, to the session's destination |
@@ -2397,6 +2397,12 @@ Words may be abbreviated to any unambiguous prefix. `?` lists what can follow; T
 | `no dot1x timeout supp-timeout` | interface | switch | Back to 30 seconds |
 | `dot1x timeout server-timeout <1-65535>` | interface | switch | Seconds the switch waits for the RADIUS server to answer |
 | `no dot1x timeout server-timeout` | interface | switch | Back to 30 seconds |
+| `dot1x timeout reauth-period <1-65535>` | interface | switch | Seconds before an accepted host logs in again (with authentication periodic) |
+| `no dot1x timeout reauth-period` | interface | switch | Back to 3600 seconds |
+| `authentication periodic` | interface | switch | Hosts that were accepted log in again after the re-authentication period |
+| `no authentication periodic` | interface | switch | An accepted host stays accepted |
+| `mab` | interface | switch | Check a host that has no supplicant by its MAC address (MAC authentication bypass) |
+| `no mab` | interface | switch | No MAC authentication bypass on this port |
 | `show dot1x` | user, privileged | switch | Whether 802.1X is on and how many ports it controls |
 | `show dot1x all` | user, privileged | switch | Every port 802.1X controls and who is logged in on it |
 | `show dot1x interface <interface>` | user, privileged | switch | One port's 802.1X state |

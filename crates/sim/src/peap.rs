@@ -343,19 +343,22 @@ impl Sim {
             Reply::Accept(e, k) => (ACCESS_ACCEPT, e, Some(*k)),
             Reply::Reject(e) => (ACCESS_REJECT, e, None),
         };
+        // The VLAN the server puts the user in, read before the login's record goes.
+        let vlan = state.as_ref().and_then(|s| self.peap_srv.get(s)).and_then(|s| d.services.aaa.vlan_of(&s.user)).filter(|_| code == ACCESS_ACCEPT);
         if code != ACCESS_CHALLENGE
             && let Some(s) = &state
         {
             self.peap_srv.remove(s);
         }
         let salt = [seed.first().copied().unwrap_or(0), (self.seq & 0xff) as u8];
-        let answer = Radius::eap_answer(
+        let answer = Radius::eap_answer_vlan(
             req,
             code,
             &out.encode(),
             state.as_deref().filter(|_| code == ACCESS_CHALLENGE),
             key.as_ref().map(|k| (&k[..], salt)),
             &secret,
+            vlan,
         );
         self.udp_out(t, d, me, ip.src, RADIUS_PORT, u.src_port, answer.encode())
     }

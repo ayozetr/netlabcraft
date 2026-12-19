@@ -6950,7 +6950,12 @@ pub static SPECS: &[Spec] = &[
         L2RecoveryCause,
         Modes::CONFIG,
         Modes::SWITCH,
-        [K("errdisable"), K("recovery"), K("cause"), Arg("{bpduguard|psecure-violation|dhcp-rate-limit|arp-inspection|storm-control|udld|all}")],
+        [
+            K("errdisable"),
+            K("recovery"),
+            K("cause"),
+            Arg("{bpduguard|psecure-violation|dhcp-rate-limit|arp-inspection|storm-control|udld|security-violation|all}")
+        ],
         "Bring ports shut for this reason back by themselves"
     ),
     spec!(
@@ -6962,7 +6967,7 @@ pub static SPECS: &[Spec] = &[
             K("errdisable"),
             K("recovery"),
             K("cause"),
-            Arg("{bpduguard|psecure-violation|dhcp-rate-limit|arp-inspection|storm-control|udld|all}")
+            Arg("{bpduguard|psecure-violation|dhcp-rate-limit|arp-inspection|storm-control|udld|security-violation|all}")
         ],
         "Ports shut for this reason wait for shutdown / no shutdown"
     ),
@@ -6980,7 +6985,12 @@ pub static SPECS: &[Spec] = &[
         L2DetectCause,
         Modes::CONFIG,
         Modes::SWITCH,
-        [K("errdisable"), K("detect"), K("cause"), Arg("{bpduguard|psecure-violation|dhcp-rate-limit|arp-inspection|storm-control|udld|all}")],
+        [
+            K("errdisable"),
+            K("detect"),
+            K("cause"),
+            Arg("{bpduguard|psecure-violation|dhcp-rate-limit|arp-inspection|storm-control|udld|security-violation|all}")
+        ],
         "Shut ports for this cause again (detection is on unless turned off)"
     ),
     spec!(
@@ -6992,7 +7002,7 @@ pub static SPECS: &[Spec] = &[
             K("errdisable"),
             K("detect"),
             K("cause"),
-            Arg("{bpduguard|psecure-violation|dhcp-rate-limit|arp-inspection|storm-control|udld|all}")
+            Arg("{bpduguard|psecure-violation|dhcp-rate-limit|arp-inspection|storm-control|udld|security-violation|all}")
         ],
         "Stop shutting ports for this cause: the frame is still dropped, the port stays up"
     ),
@@ -8307,6 +8317,24 @@ pub static SPECS: &[Spec] = &[
         "Seconds the switch waits for the RADIUS server to answer"
     ),
     spec!(NoKnob, Modes::IF, Modes::SWITCH, [K("no"), K("dot1x"), K("timeout"), K("server-timeout")], "Back to 30 seconds"),
+    spec!(
+        Knob,
+        Modes::IF,
+        Modes::SWITCH,
+        [K("dot1x"), K("timeout"), K("reauth-period"), Arg("<1-65535>")],
+        "Seconds before an accepted host logs in again (with authentication periodic)"
+    ),
+    spec!(NoKnob, Modes::IF, Modes::SWITCH, [K("no"), K("dot1x"), K("timeout"), K("reauth-period")], "Back to 3600 seconds"),
+    spec!(
+        Knob,
+        Modes::IF,
+        Modes::SWITCH,
+        [K("authentication"), K("periodic")],
+        "Hosts that were accepted log in again after the re-authentication period"
+    ),
+    spec!(NoKnob, Modes::IF, Modes::SWITCH, [K("no"), K("authentication"), K("periodic")], "An accepted host stays accepted"),
+    spec!(Knob, Modes::IF, Modes::SWITCH, [K("mab")], "Check a host that has no supplicant by its MAC address (MAC authentication bypass)"),
+    spec!(NoKnob, Modes::IF, Modes::SWITCH, [K("no"), K("mab")], "No MAC authentication bypass on this port"),
     spec!(ShowDot1x, EXECS, Modes::SWITCH, [K("show"), K("dot1x")], "Whether 802.1X is on and how many ports it controls"),
     spec!(ShowDot1xAll, EXECS, Modes::SWITCH, [K("show"), K("dot1x"), K("all")], "Every port 802.1X controls and who is logged in on it"),
     spec!(ShowDot1xInterface, EXECS, Modes::SWITCH, [K("show"), K("dot1x"), K("interface"), Rest("<interface>")], "One port's 802.1X state"),

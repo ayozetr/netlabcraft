@@ -31,6 +31,11 @@ const USER_NAME: u8 = 1;
 const USER_PASSWORD: u8 = 2;
 const NAS_IP: u8 = 4;
 const REPLY_MESSAGE: u8 = 18;
+/// Tunnel-Type, Tunnel-Medium-Type and Tunnel-Private-Group-ID (RFC 2868): how a server names the
+/// VLAN a host belongs to (type VLAN = 13, medium IEEE 802 = 6, the VLAN number as text).
+const TUNNEL_TYPE: u8 = 64;
+const TUNNEL_MEDIUM_TYPE: u8 = 65;
+const TUNNEL_PRIVATE_GROUP_ID: u8 = 81;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Radius {
@@ -90,12 +95,21 @@ impl Radius {
     /// The server's answer, signed: MD5 over the packet with the request's authenticator, then
     /// the secret.
     pub fn answer(request: &Radius, accept: bool, message: &str, secret: &str) -> Radius {
+        Radius::answer_vlan(request, accept, message, secret, None)
+    }
+
+    /// The server's answer with the VLAN the host belongs to (RFC 2868 tunnel attributes) when
+    /// the server names one.
+    pub fn answer_vlan(request: &Radius, accept: bool, message: &str, secret: &str, vlan: Option<u16>) -> Radius {
         let mut r = Radius {
             code: if accept { ACCESS_ACCEPT } else { ACCESS_REJECT },
             id: request.id,
             authenticator: request.authenticator,
             attributes: vec![(REPLY_MESSAGE, message.as_bytes().iter().take(253).copied().collect())],
         };
+        if let Some(v) = vlan.filter(|_| accept) {
+            r.push_vlan(v);
+        }
         r.authenticator = md5(&[r.encode(), secret.as_bytes().to_vec()].concat());
         r
     }
@@ -273,8 +287,24 @@ impl Radius {
     /// (with the MPPE receive key) or Access-Reject, carrying an EAP packet, with its
     /// Message-Authenticator and then its Response Authenticator.
     pub fn eap_answer(request: &Radius, code: u8, eap: &[u8], state: Option<&[u8]>, key: Option<(&[u8], [u8; 2])>, secret: &str) -> Radius {
+        Radius::eap_answer_vlan(request, code, eap, state, key, secret, None)
+    }
+
+    /// [`Radius::eap_answer`] with the VLAN the server assigns to the host, on an accept.
+    pub fn eap_answer_vlan(
+        request: &Radius,
+        code: u8,
+        eap: &[u8],
+        state: Option<&[u8]>,
+        key: Option<(&[u8], [u8; 2])>,
+        secret: &str,
+        vlan: Option<u16>,
+    ) -> Radius {
         let mut r = Radius { code, id: request.id, authenticator: request.authenticator, attributes: Vec::new() };
         r.push_eap(eap);
+        if let Some(v) = vlan.filter(|_| code == ACCESS_ACCEPT) {
+            r.push_vlan(v);
+        }
         if let Some(s) = state {
             r.attributes.push((STATE, s.iter().take(253).copied().collect()));
         }
@@ -284,6 +314,26 @@ impl Radius {
         r.sign_message(&request.authenticator, secret);
         r.authenticator = md5(&[r.encode(), secret.as_bytes().to_vec()].concat());
         r
+    }
+
+    /// Adds the three tunnel attributes that put the host in `vlan` (RFC 2868, tag 1).
+    pub fn push_vlan(&mut self, vlan: u16) {
+        self.attributes.push((TUNNEL_TYPE, vec![1, 0, 0, 13]));
+        self.attributes.push((TUNNEL_MEDIUM_TYPE, vec![1, 0, 0, 6]));
+        let mut id = vec![1];
+        id.extend_from_slice(vlan.to_string().as_bytes());
+        self.attributes.push((TUNNEL_PRIVATE_GROUP_ID, id));
+    }
+
+    /// The VLAN a server's answer puts the host in: the Tunnel-Private-Group-ID as a number, when
+    /// the tunnel is of type VLAN.
+    pub fn vlan(&self) -> Option<u16> {
+        let is_vlan = self.attribute(TUNNEL_TYPE).is_none_or(|t| t.get(1..4) == Some(&[0, 0, 13][..]));
+        let id = self.attribute(TUNNEL_PRIVATE_GROUP_ID).filter(|_| is_vlan)?;
+        // The tag byte is there when it is 0x1f or less; a first character that is a digit is text.
+        let (tag, rest) = id.split_first()?;
+        let text = if *tag <= 0x1f { rest } else { id };
+        std::str::from_utf8(text).ok()?.trim().parse().ok()
     }
 
     fn push_eap(&mut self, eap: &[u8]) {
@@ -398,6 +448,28 @@ mod tests {
         for k in 0..b.len() {
             let _ = Radius::decode(&b[..k]);
         }
+    }
+
+    /// RFC 2868: Tunnel-Type 13 (VLAN), Tunnel-Medium-Type 6 (802) and the VLAN number as text in the
+    /// Tunnel-Private-Group-ID, each with tag 1; an answer that is signed still verifies, and a
+    /// refusal carries no VLAN.
+    #[test]
+    fn an_accept_names_the_vlan_with_the_tunnel_attributes() {
+        let auth = [3u8; 16];
+        let req = Radius::request(1, auth, "ana", "pw", "s3cret", Ipv4Addr::new(10, 0, 0, 1));
+        let ok = Radius::answer_vlan(&req, true, "Welcome", "s3cret", Some(30));
+        let back = Radius::decode(&ok.encode()).unwrap();
+        assert!(back.verifies(&auth, "s3cret"));
+        assert_eq!(back.attribute(TUNNEL_TYPE), Some(&[1, 0, 0, 13][..]));
+        assert_eq!(back.attribute(TUNNEL_MEDIUM_TYPE), Some(&[1, 0, 0, 6][..]));
+        assert_eq!(back.attribute(TUNNEL_PRIVATE_GROUP_ID), Some(&[1, b'3', b'0'][..]));
+        assert_eq!(back.vlan(), Some(30));
+        assert_eq!(Radius::answer_vlan(&req, false, "no", "s3cret", Some(30)).vlan(), None);
+        assert_eq!(Radius::answer(&req, true, "Welcome", "s3cret").vlan(), None);
+        // A group id with no tag byte is read as text.
+        let mut bare = Radius::answer(&req, true, "x", "s3cret");
+        bare.attributes.push((TUNNEL_PRIVATE_GROUP_ID, b"42".to_vec()));
+        assert_eq!(bare.vlan(), Some(42));
     }
 
     fn hex(s: &str) -> Vec<u8> {
