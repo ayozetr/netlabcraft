@@ -2976,6 +2976,17 @@ fn dispatch_line(t: &mut Topology, sim: &mut Sim, dev: DeviceId, cli: &mut Cli, 
         | Id::ShowRouterIgmpInterface
         | Id::McTtlThreshold
         | Id::NoMcTtlThreshold
+        | Id::McRpAddressOverride
+        | Id::McBsrCandidate
+        | Id::NoMcBsrCandidate
+        | Id::McRpCandidate
+        | Id::NoMcRpCandidate
+        | Id::McSsmDefault
+        | Id::McSsmRange
+        | Id::NoMcSsm
+        | Id::McSptThreshold
+        | Id::NoMcSptThreshold
+        | Id::ShowPimBsr
         | Id::ShowRpf => pim::command(&mut c, spec.id, &args),
         Id::IpSgOn | Id::IpSgPortSecurity | Id::IpSgOff | Id::IpSgBinding | Id::IpSgNoBinding | Id::IpSgShowVerify | Id::IpSgShowBinding => {
             srcguard::command(&mut c, spec.id, &args)
