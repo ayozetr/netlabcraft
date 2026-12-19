@@ -8727,6 +8727,7 @@ pub static SPECS: &[Spec] = &[
         "The label each prefix has here and at each neighbour"
     ),
     spec!(ShowMplsForwarding, EXECS, Modes::ROUTER, [K("show"), K("mpls"), K("forwarding-table")], "What this router does with each incoming label"),
+    spec!(
         McRpAddressOverride,
         Modes::CONFIG,
         Modes::BOTH,
