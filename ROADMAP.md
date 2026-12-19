@@ -2,7 +2,7 @@
 
 **Stage: pre-alpha** · every alpha and beta gate is met, packages are built by `release.yml` (not code-signed yet); the owner decides when the stage label changes
 
-> **Last reviewed:** 2026-12-18 · **Last updated:** 2026-12-18 · **Change:** minor (`reverse-route` installs session routes; static NAT and DHCP leases per VRF; CDP and VTP advertisements on the wire; IPsec tunnel mode with no GRE header, loopback tunnel sources; CDP and VTP advertisements on the wire; IPsec tunnel mode with no GRE header, loopback tunnel sources; CDP and VTP advertisements on the wire) · earlier: minor (IPsec profiles on tunnel interfaces) · earlier: minor (ninth release, 0.9.0) · minor (final consistency pass: counts measured again (252 engine commands, 2147 grammar entries across 51 modes, 85 numbered labs, 91 shortcuts, 1836 tests); object tracking, IP SLA and policy-based routing entry added) · **Target:** Cisco Packet Tracer 9.0 (as used in CCNA courses)
+> **Last reviewed:** 2026-12-19 · **Last updated:** 2026-12-19 · **Change:** minor (`tunnel source` takes a loopback's interface name) · **Target:** Cisco Packet Tracer 9.0 (as used in CCNA courses)
 
 NetLabCraft aims at Cisco Packet Tracer parity for teaching and lab work, and at being better
 in places: real frames you can open in any packet analyser, an open lab format, agent control
@@ -61,6 +61,7 @@ in places: real frames you can open in any packet analyser, an open lab format, 
 
 ## Progress log
 
+- **2026-12-19 — Loopback names as tunnel sources.** `tunnel source Loopback0` works as well as the loopback's address.
 - **2026-12-18 — `reverse-route` and VRF static NAT.** `reverse-route` in a dynamic map or a site-to-site crypto map entry puts a static route in the routing table while the VPN session is up (the client's pool address, or the networks the entry protects at the far end, through the peer) and takes it away when the session ends. `ip nat inside source static A B vrf NAME` translates one VRF's traffic, and DHCP leases are kept per VRF so two pools of different VRFs may share addresses.
 - **2026-12-18 — IPsec tunnel mode with no GRE header.** `tunnel mode ipsec ipv4` protects each packet of a tunnel with ESP in tunnel mode and no GRE header, a protected tunnel may start from a loopback address, and the IKEv2 AH child SA of an AH-and-ESP bundle is renewed with a key exchange under `set pfs`.
 - **2026-12-18 — CDP and VTP on the wire.** Routers and switches send CDP version 2 advertisements (device, address, port, capabilities, software, platform, with the checksum) every `cdp timer` seconds, and VTP servers and clients send summary and subset advertisements on their trunks every five minutes and when the database changes. They show in the event list and in exported pcap files, and the Wireshark test reads them.

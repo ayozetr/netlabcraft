@@ -256,3 +256,21 @@ fn a_protected_tunnel_can_start_from_a_loopback_address() {
         assert!(sa.contains("Peer 10.255.0.1 (local 10.255.0.2)"), "{sa}");
     }
 }
+
+#[test]
+fn a_tunnel_source_can_be_a_loopbacks_name() {
+    for v2 in [false, true] {
+        let (mut lab, r1, r2, a) = variant(v2, false, true, false);
+        for r in [r1, r2] {
+            lab.run(r, "conf t\ninterface tunnel 0\ntunnel source Loopback0\nend");
+        }
+        let cfg = lab.run(r1, "show running-config");
+        assert!(cfg.contains(" tunnel source Loopback0\n"), "{cfg}");
+        assert!(ping_settled(&mut lab, a, "192.168.2.10").contains("4 answered"), "v2={v2}");
+        let sa = lab.run(r1, "show crypto ipsec sa");
+        assert!(sa.contains("Peer 10.255.0.2 (local 10.255.0.1)"), "{sa}");
+        lab.run(r1, "conf t\ninterface tunnel 0");
+        assert!(lab.try_run(r1, "tunnel source Loopback7").contains("has no interface Loopback7"));
+        assert!(lab.try_run(r1, "tunnel source Tunnel1").contains("cannot start from another tunnel"));
+    }
+}

@@ -198,6 +198,12 @@ pub(super) fn command(c: &mut Ctx, id: Id, args: &[String]) -> R {
                 TunnelSource::Address(a)
             } else if tunnel_number(text).is_some() {
                 return Err("% A tunnel cannot start from another tunnel".into());
+            } else if let Some(l) = super::routing::loopback(text) {
+                let d = c.d()?;
+                if !d.loopbacks.iter().any(|x| x.number == l) {
+                    return Err(format!("% {} has no interface Loopback{l}", d.name));
+                }
+                TunnelSource::Interface(format!("Loopback{l}"))
             } else {
                 let parsed = ifname::parse(text).ok_or_else(|| format!("% `{text}` is neither an interface nor an address"))?;
                 let d = c.d()?;
