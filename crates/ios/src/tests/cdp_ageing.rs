@@ -19,7 +19,7 @@ fn a_silent_neighbour_is_kept_until_its_hold_time_runs_out() {
     // The first advertisements go out a few seconds after the start.
     lab.sim.run_for(&lab.t, 10_000_000);
     assert!(lab.run(r, "show cdp neighbors").contains("1 neighbour"));
-    lab.run(s, "conf t\nno cdp run\nend");
+    lab.run(s, "en\nconf t\nno cdp run\nend");
     let shown = lab.run(r, "show cdp neighbors");
     assert!(shown.contains("1 neighbour") && shown.contains("S1"), "{shown}");
     // Still there after most of the hold time, with less time left.
@@ -35,11 +35,11 @@ fn a_silent_neighbour_is_kept_until_its_hold_time_runs_out() {
 fn turning_discovery_off_here_clears_the_entries_at_once() {
     let (mut lab, r, s) = lab();
     lab.sim.run_for(&lab.t, 10_000_000);
-    lab.run(s, "conf t\nno cdp run\nend");
-    lab.run(r, "conf t\nno cdp run\nend");
+    lab.run(s, "en\nconf t\nno cdp run\nend");
+    lab.run(r, "en\nconf t\nno cdp run\nend");
     // The table is cleared at the next second.
     lab.sim.run_for(&lab.t, 2_000_000);
-    lab.run(r, "conf t\ncdp run\nend");
+    lab.run(r, "en\nconf t\ncdp run\nend");
     assert!(lab.run(r, "show cdp neighbors").contains("0 neighbours"));
 }
 
@@ -47,7 +47,7 @@ fn turning_discovery_off_here_clears_the_entries_at_once() {
 fn a_cable_that_goes_down_takes_the_entry_with_it() {
     let (mut lab, r, s) = lab();
     lab.sim.run_for(&lab.t, 10_000_000);
-    lab.run(s, "conf t\nno cdp run\nend");
-    lab.run(r, "conf t\nint g0/0\nshutdown\nend");
+    lab.run(s, "en\nconf t\nno cdp run\nend");
+    lab.run(r, "en\nconf t\nint g0/0\nshutdown\nend");
     assert!(lab.run(r, "show cdp neighbors").contains("0 neighbours"));
 }
