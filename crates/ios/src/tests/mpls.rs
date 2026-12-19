@@ -35,17 +35,17 @@ fn net(import_on_pe2: &str) -> Net {
     lab.run(pc2, "ipconfig 10.2.2.10 255.255.255.0 10.2.2.1");
     lab.run(
         ce1,
-        "conf t\nhostname CE1\nint g0/0\nip address 192.168.1.1 255.255.255.252\nno shut\nint g0/1\nip address 10.1.1.1 255.255.255.0\nno shut\n\
+        "en\nconf t\nhostname CE1\nint g0/0\nip address 192.168.1.1 255.255.255.252\nno shut\nint g0/1\nip address 10.1.1.1 255.255.255.0\nno shut\n\
          ip route 0.0.0.0 0.0.0.0 192.168.1.2\nend",
     );
     lab.run(
         ce2,
-        "conf t\nhostname CE2\nint g0/0\nip address 192.168.2.1 255.255.255.252\nno shut\nint g0/1\nip address 10.2.2.1 255.255.255.0\nno shut\n\
+        "en\nconf t\nhostname CE2\nint g0/0\nip address 192.168.2.1 255.255.255.252\nno shut\nint g0/1\nip address 10.2.2.1 255.255.255.0\nno shut\n\
          ip route 0.0.0.0 0.0.0.0 192.168.2.2\nend",
     );
     lab.run(
         pe1,
-        "conf t\nhostname PE1\nip vrf RED\nrd 65000:1\nroute-target export 65000:1\nroute-target import 65000:1\nexit\n\
+        "en\nconf t\nhostname PE1\nip vrf RED\nrd 65000:1\nroute-target export 65000:1\nroute-target import 65000:1\nexit\n\
          int g0/0\nip vrf forwarding RED\nip address 192.168.1.2 255.255.255.252\nno shut\n\
          int g0/1\nip address 10.0.0.1 255.255.255.252\nmpls ip\nno shut\n\
          int loopback 0\nip address 1.1.1.1 255.255.255.255\n\
@@ -56,14 +56,14 @@ fn net(import_on_pe2: &str) -> Net {
     );
     lab.run(
         p,
-        "conf t\nhostname P\nint g0/0\nip address 10.0.0.2 255.255.255.252\nmpls ip\nno shut\n\
+        "en\nconf t\nhostname P\nint g0/0\nip address 10.0.0.2 255.255.255.252\nmpls ip\nno shut\n\
          int g0/1\nip address 10.0.1.1 255.255.255.252\nmpls ip\nno shut\nint loopback 0\nip address 3.3.3.3 255.255.255.255\n\
          router ospf 1\nnetwork 10.0.0.0 0.0.1.255 area 0\nnetwork 3.3.3.3 0.0.0.0 area 0\nend",
     );
     lab.run(
         pe2,
         &format!(
-            "conf t\nhostname PE2\nip vrf RED\nrd 65000:1\nroute-target export 65000:1\n{import_on_pe2}exit\n\
+            "en\nconf t\nhostname PE2\nip vrf RED\nrd 65000:1\nroute-target export 65000:1\n{import_on_pe2}exit\n\
              int g0/0\nip vrf forwarding RED\nip address 192.168.2.2 255.255.255.252\nno shut\n\
              int g0/1\nip address 10.0.1.2 255.255.255.252\nmpls ip\nno shut\n\
              int loopback 0\nip address 2.2.2.2 255.255.255.255\n\
@@ -146,7 +146,7 @@ fn a_vrf_that_imports_no_matching_target_gets_no_routes() {
 #[test]
 fn without_the_vpnv4_family_no_route_is_exchanged() {
     let mut n = net("route-target import 65000:1\n");
-    n.lab.run(n.pe2, "conf t\nrouter bgp 65000\naddress-family vpnv4\nno neighbor 1.1.1.1 activate\nend");
+    n.lab.run(n.pe2, "en\nconf t\nrouter bgp 65000\naddress-family vpnv4\nno neighbor 1.1.1.1 activate\nend");
     n.lab.sim.run_for(&n.lab.t, 10_000_000);
     let table = n.lab.run(n.pe1, "show ip bgp vpnv4 all");
     assert!(!table.contains("10.2.2.0/24"), "{table}");

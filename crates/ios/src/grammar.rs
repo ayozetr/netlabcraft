@@ -5143,7 +5143,7 @@ pub static SPECS: &[Spec] = &[
         Modes::BGP,
         Modes::BOTH,
         [K("address-family"), Rest("<other address family>")],
-        "Only IPv4 and IPv6 unicast are simulated"
+        "Only IPv4 and IPv6 unicast and VPNv4 are simulated"
     ),
     spec!(
         ShowBgpIpv6Summary,

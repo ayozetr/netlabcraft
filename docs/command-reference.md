@@ -1262,7 +1262,7 @@ Words may be abbreviated to any unambiguous prefix. `?` lists what can follow; T
 | `address-family ipv6` |  | router, switch | Configure the IPv6 unicast address family: which neighbours exchange IPv6 prefixes, and what is advertised |
 | `address-family ipv6 unicast` |  | router, switch | Configure the IPv6 unicast address family: which neighbours exchange IPv6 prefixes, and what is advertised |
 | `exit-address-family` |  | router, switch | Leave the address family |
-| `address-family <other address family>` |  | router, switch | Only IPv4 and IPv6 unicast are simulated |
+| `address-family <other address family>` |  | router, switch | Only IPv4 and IPv6 unicast and VPNv4 are simulated |
 | `show bgp ipv6 unicast summary` | user, privileged | router, switch | Each neighbour's session state and IPv6 prefix count |
 | `show bgp ipv6 summary` | user, privileged | router, switch | Each neighbour's session state and IPv6 prefix count |
 | `show bgp ipv6 unicast` | user, privileged | router, switch | Every IPv6 path BGP knows, the best of each prefix marked |

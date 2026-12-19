@@ -1038,7 +1038,7 @@ pub(super) fn option_command(c: &mut Ctx, spec: &Spec, args: &[String]) -> R {
                 _ => super::bgp6::advertised(d, &view, arg(0)),
             }
         }
-        _ => Err("% Only the IPv4 and IPv6 unicast address families are simulated (no VPN address families)".into()),
+        _ => Err("% Only the IPv4 and IPv6 unicast and the VPNv4 address families are simulated".into()),
     }
 }
 
