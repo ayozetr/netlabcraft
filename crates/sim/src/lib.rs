@@ -2555,6 +2555,7 @@ impl Sim {
         if d.ospf.is_none() {
             return Vec::new();
         }
+        self.sync_session_routes(t);
         let f = ospf::fingerprint(t);
         if self.ospf.is_none() || self.ospf_for != f {
             self.ospf_for = f;
@@ -2728,6 +2729,7 @@ impl Sim {
 
     /// RIP's view of the lab (neighbours, routes).
     pub fn rip_state(&mut self, t: &Topology) -> rip::RipState {
+        self.sync_session_routes(t);
         let f = ospf::fingerprint(t);
         let due = self.rip_next_expiry().is_some_and(|u| u <= self.now);
         if self.rip.is_none() || self.rip_for != f || due {
@@ -2838,6 +2840,7 @@ impl Sim {
     }
 
     pub fn ospf_state(&mut self, t: &Topology) -> ospf::OspfState {
+        self.sync_session_routes(t);
         let f = ospf::fingerprint(t);
         if self.ospf.is_none() || self.ospf_for != f {
             self.ospf_for = f;

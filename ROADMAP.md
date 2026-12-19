@@ -2,7 +2,7 @@
 
 **Stage: pre-alpha** · every alpha and beta gate is met, packages are built by `release.yml` (not code-signed yet); the owner decides when the stage label changes
 
-> **Last reviewed:** 2026-12-18 · **Last updated:** 2026-12-18 · **Change:** minor (`reverse-route` installs session routes; static NAT and DHCP leases per VRF; CDP and VTP advertisements on the wire; IPsec tunnel mode with no GRE header, loopback tunnel sources; CDP and VTP advertisements on the wire; IPsec tunnel mode with no GRE header, loopback tunnel sources; CDP and VTP advertisements on the wire) · earlier: minor (IPsec profiles on tunnel interfaces) · earlier: minor (ninth release, 0.9.0) · minor (final consistency pass: counts measured again (252 engine commands, 2147 grammar entries across 51 modes, 85 numbered labs, 91 shortcuts, 1836 tests); object tracking, IP SLA and policy-based routing entry added) · **Target:** Cisco Packet Tracer 9.0 (as used in CCNA courses)
+> **Last reviewed:** 2026-12-19 · **Last updated:** 2026-12-19 · **Change:** minor (`redistribute static` takes the routes `reverse-route` installs; `reverse-route` installs session routes; static NAT and DHCP leases per VRF; CDP and VTP advertisements on the wire; IPsec tunnel mode with no GRE header, loopback tunnel sources; CDP and VTP advertisements on the wire; IPsec tunnel mode with no GRE header, loopback tunnel sources; CDP and VTP advertisements on the wire) · earlier: minor (IPsec profiles on tunnel interfaces) · earlier: minor (ninth release, 0.9.0) · minor (final consistency pass: counts measured again (252 engine commands, 2147 grammar entries across 51 modes, 85 numbered labs, 91 shortcuts, 1836 tests); object tracking, IP SLA and policy-based routing entry added) · **Target:** Cisco Packet Tracer 9.0 (as used in CCNA courses)
 
 NetLabCraft aims at Cisco Packet Tracer parity for teaching and lab work, and at being better
 in places: real frames you can open in any packet analyser, an open lab format, agent control
@@ -60,6 +60,8 @@ in places: real frames you can open in any packet analyser, an open lab format, 
 | Platforms and agents | — | — | — | Linux, Windows, macOS, FreeBSD, web; MCP server and CLI over the full command catalog (the lab book runs over MCP too); installers for Linux, Windows, macOS, FreeBSD and the web (not code-signed yet) |
 
 ## Progress log
+
+- **2026-12-19 — `reverse-route` routes are redistributed.** `redistribute static` under RIP, EIGRP, OSPF and BGP takes the static routes `reverse-route` installs for the sessions that are up, so a router behind the concentrator learns a client's address or the far networks of a site-to-site entry, and loses them when the session ends.
 
 - **2026-12-18 — `reverse-route` and VRF static NAT.** `reverse-route` in a dynamic map or a site-to-site crypto map entry puts a static route in the routing table while the VPN session is up (the client's pool address, or the networks the entry protects at the far end, through the peer) and takes it away when the session ends. `ip nat inside source static A B vrf NAME` translates one VRF's traffic, and DHCP leases are kept per VRF so two pools of different VRFs may share addresses.
 - **2026-12-18 — IPsec tunnel mode with no GRE header.** `tunnel mode ipsec ipv4` protects each packet of a tunnel with ESP in tunnel mode and no GRE header, a protected tunnel may start from a loopback address, and the IKEv2 AH child SA of an AH-and-ESP bundle is renewed with a key exchange under `set pfs`.
