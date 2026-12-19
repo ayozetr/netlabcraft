@@ -2847,9 +2847,14 @@ pub fn cdp_neighbors(t: &Topology, sim: &Sim, d: &Device, detail: bool) -> Strin
     if d.cdp_off {
         return "Neighbour discovery is off on this device.".into();
     }
-    let list = netlabcraft_sim::cdp::neighbors(t, d);
+    // What advertises now, then what went silent but is still within its hold time.
+    let mut list: Vec<(netlabcraft_sim::cdp::Neighbor, Option<u64>)> = netlabcraft_sim::cdp::neighbors(t, d).into_iter().map(|n| (n, None)).collect();
+    list.extend(sim.cdp_silent(t, d).into_iter().map(|(n, left)| (n, Some(left))));
     // Time left before an entry would expire, counting down between advertisements.
-    let hold = |name: &str| {
+    let hold = |name: &str, silent: Option<u64>| {
+        if let Some(left) = silent {
+            return left;
+        }
         let sender = t.devices.iter().find(|x| x.name == name);
         let (every, ttl) = sender.map_or((60, 180), |x| (cdp_timer(x), cdp_hold(x)));
         ttl.saturating_sub(sim.now_us() / 1_000_000 % every.max(1))
@@ -2857,16 +2862,16 @@ pub fn cdp_neighbors(t: &Topology, sim: &Sim, d: &Device, detail: bool) -> Strin
     let kind = |k: DeviceKind| if k == DeviceKind::Router { "router" } else { "switch" };
     let mut s = String::new();
     if detail {
-        for n in &list {
+        for (n, silent) in &list {
             let _ = writeln!(s, "Neighbour {} ({}, {})", n.name, kind(n.kind), n.platform);
             let _ = writeln!(s, "  Seen on   {}, its port {}", n.local, n.remote);
             let _ = writeln!(s, "  Address   {}", n.address.map_or("none".to_string(), |a| a.addr.to_string()));
             let _ = writeln!(s, "  Software  NetLabCraft {}", env!("CARGO_PKG_VERSION"));
-            let _ = writeln!(s, "  Expires   in {} s\n", hold(&n.name));
+            let _ = writeln!(s, "  Expires   in {} s\n", hold(&n.name, *silent));
         }
     } else {
         let _ = writeln!(s, "{:<14} {:<14} {:<7} {:<9} {:<9} Expires", "Neighbour", "Platform", "Type", "Here", "There");
-        for n in &list {
+        for (n, silent) in &list {
             let _ = writeln!(
                 s,
                 "{:<14} {:<14} {:<7} {:<9} {:<9} {} s",
@@ -2875,7 +2880,7 @@ pub fn cdp_neighbors(t: &Topology, sim: &Sim, d: &Device, detail: bool) -> Strin
                 kind(n.kind),
                 ifname::short(&n.local),
                 ifname::short(&n.remote),
-                hold(&n.name)
+                hold(&n.name, *silent)
             );
         }
     }
@@ -3280,6 +3285,27 @@ fn vpn_config(s: &mut String, d: &Device) {
     if !c.keys.is_empty() {
         let _ = writeln!(s, "!");
     }
+    for k in &c.keyrings {
+        let _ = writeln!(s, "crypto keyring {}", k.name);
+        for (a, m, key) in &k.keys {
+            if m.is_broadcast() {
+                let _ = writeln!(s, " pre-shared-key address {a} key {key}");
+            } else {
+                let _ = writeln!(s, " pre-shared-key address {a} {m} key {key}");
+            }
+        }
+        let _ = writeln!(s, "!");
+    }
+    for p in &c.isakmp_profiles {
+        let _ = writeln!(s, "crypto isakmp profile {}", p.name);
+        if let Some(k) = &p.keyring {
+            let _ = writeln!(s, " keyring {k}");
+        }
+        for (a, m) in &p.remote {
+            let _ = writeln!(s, " match identity address {a} {m}");
+        }
+        let _ = writeln!(s, "!");
+    }
     for t in &c.transform_sets {
         let _ = writeln!(s, "crypto ipsec transform-set {} {}", t.name, t.transforms.join(" "));
         if t.transport {
@@ -3302,6 +3328,9 @@ fn vpn_config(s: &mut String, d: &Device) {
         }
         if let Some(v) = &p.ikev2_profile {
             let _ = writeln!(s, " set ikev2-profile {v}");
+        }
+        if let Some(v) = &p.isakmp_profile {
+            let _ = writeln!(s, " set isakmp-profile {v}");
         }
         if let Some(n) = p.lifetime.seconds {
             let _ = writeln!(s, " set security-association lifetime seconds {n}");
@@ -3340,6 +3369,9 @@ fn vpn_config(s: &mut String, d: &Device) {
         }
         if let Some(p) = &e.ikev2_profile {
             let _ = writeln!(s, " set ikev2-profile {p}");
+        }
+        if let Some(p) = &e.isakmp_profile {
+            let _ = writeln!(s, " set isakmp-profile {p}");
         }
         if let Some(n) = e.lifetime.seconds {
             let _ = writeln!(s, " set security-association lifetime seconds {n}");
@@ -3385,7 +3417,7 @@ fn vpn_config(s: &mut String, d: &Device) {
             let _ = writeln!(s, " tunnel mode ipsec ipv4");
         }
         if let Some(p) = &t.protection {
-            let _ = writeln!(s, " tunnel protection ipsec profile {p}");
+            let _ = writeln!(s, " tunnel protection ipsec profile {p}{}", if t.protection_shared { " shared" } else { "" });
         }
         crate::exec::qos::service_policy_lines(s, d, &t.name());
         crate::exec::security::iface_lines(s, d, &t.name());
@@ -3631,7 +3663,18 @@ pub fn crypto_ipsec_sa(sim: &Sim, d: &Device) -> String {
             if sa.iface.is_empty() { String::new() } else { format!(", interface {}", sa.iface) }
         );
         if let Some(tun) = protected_tunnel(d, &sa.map) {
-            let _ = writeln!(s, "  Tunnel protection on {}: IPsec profile {}", tun.name(), tun.protection.as_deref().unwrap_or_default());
+            let sharing: Vec<String> = if tun.protection_shared {
+                d.tunnels
+                    .iter()
+                    .filter(|t| t.protection_shared && t.protection == tun.protection && t.source == tun.source && t.destination == tun.destination)
+                    .map(|t| t.name())
+                    .collect()
+            } else {
+                vec![tun.name()]
+            };
+            let shared = if tun.protection_shared { " (shared SA database)" } else { "" };
+            let _ =
+                writeln!(s, "  Tunnel protection on {}{shared}: IPsec profile {}", sharing.join(", "), tun.protection.as_deref().unwrap_or_default());
         } else if !sa.map.is_empty() {
             let _ = writeln!(s, "  Crypto map {} entry {}", sa.map, sa.seq);
         }
@@ -3749,8 +3792,41 @@ pub fn ipsec_profiles(d: &Device) -> String {
         let kb = p.lifetime.kilobytes.or(c.sa_lifetime.kilobytes).unwrap_or(netlabcraft_model::vpn::DEFAULT_SA_KILOBYTES);
         let _ = writeln!(s, "  Lifetime: {secs} seconds, {kb} kilobytes");
         let _ = writeln!(s, "  Negotiated with: {}", p.ikev2_profile.as_deref().map_or("IKEv1".to_string(), |v| format!("IKEv2 profile {v}")));
-        let on: Vec<String> = d.tunnels.iter().filter(|t| t.protection.as_deref() == Some(p.name.as_str())).map(|t| t.name()).collect();
+        let on: Vec<String> = d
+            .tunnels
+            .iter()
+            .filter(|t| t.protection.as_deref() == Some(p.name.as_str()))
+            .map(|t| if t.protection_shared { format!("{} (shared)", t.name()) } else { t.name() })
+            .collect();
         let _ = writeln!(s, "  Protects: {}", if on.is_empty() { "no tunnel".to_string() } else { on.join(", ") });
+    }
+    s.trim_end().to_string()
+}
+
+/// `show crypto isakmp profile`.
+pub fn isakmp_profiles(d: &Device) -> String {
+    let c = &d.crypto;
+    if c.isakmp_profiles.is_empty() {
+        return "No ISAKMP profiles configured".into();
+    }
+    let mut s = String::new();
+    for p in &c.isakmp_profiles {
+        let _ = writeln!(s, "ISAKMP profile {}", p.name);
+        let ring = p.keyring.as_deref().map_or("none".to_string(), |k| match c.keyring(k) {
+            Some(r) => format!("{k} ({} key{})", r.keys.len(), if r.keys.len() == 1 { "" } else { "s" }),
+            None => format!("{k} (missing)"),
+        });
+        let _ = writeln!(s, "  Keyring: {ring}");
+        let ids: Vec<String> = p.remote.iter().map(|(a, m)| format!("{a} {m}")).collect();
+        let _ = writeln!(s, "  Matches identity: {}", if ids.is_empty() { "nothing (no `match identity`)".to_string() } else { ids.join(", ") });
+        let users: Vec<String> = c
+            .maps
+            .iter()
+            .filter(|e| e.isakmp_profile.as_deref() == Some(p.name.as_str()))
+            .map(|e| format!("crypto map {} {}", e.map, e.seq))
+            .chain(c.profiles.iter().filter(|x| x.isakmp_profile.as_deref() == Some(p.name.as_str())).map(|x| format!("IPsec profile {}", x.name)))
+            .collect();
+        let _ = writeln!(s, "  Used by: {}", if users.is_empty() { "nothing".to_string() } else { users.join(", ") });
     }
     s.trim_end().to_string()
 }
@@ -3778,11 +3854,20 @@ pub fn crypto_maps(d: &Device) -> String {
         }
         let _ = writeln!(s, "Crypto map {} entry {} (IPsec with IKE)", e.map, e.seq);
         let _ = writeln!(s, "  Peer: {}", e.peer.map_or("not set".to_string(), |p| p.to_string()));
+        if let Some(p) = &e.isakmp_profile {
+            let _ = writeln!(s, "  ISAKMP profile: {p}");
+        }
         let ts = e.transform_set.as_deref().map_or("not set".to_string(), |n| match c.transform_set(n) {
             Some(t) => format!("{n} ({}{})", t.transforms.join(" "), if t.transport { ", transport mode" } else { "" }),
             None => format!("{n} (missing)"),
         });
         let _ = writeln!(s, "  Transform set: {ts}");
+        if netlabcraft_sim::vpn::set_says_transport(d, e) && !netlabcraft_sim::vpn::entry_transport(d, e) {
+            let _ = writeln!(
+                s,
+                "  Mode: the set says transport, but the access list protects more than traffic between the peers, so it falls back to tunnel mode"
+            );
+        }
         let _ = writeln!(s, "  Protects traffic matching: {}", e.acl.as_deref().unwrap_or("nothing (no `match address`)"));
         let _ = writeln!(s, "  PFS: {}", e.pfs.map_or("off".to_string(), |g| format!("group{g}")));
         if e.reverse_route {

@@ -261,6 +261,19 @@ fn reverse_row(net: Ipv4Net, via: Ipv4Addr) -> RouteEntry {
 }
 
 impl Sim {
+    /// Hands the routes `reverse-route` has installed for the sessions that are up to the routing
+    /// protocols, whose `redistribute static` takes them. Called before a protocol's state is asked for.
+    pub(crate) fn sync_session_routes(&self, t: &Topology) {
+        let mut all = std::collections::BTreeMap::new();
+        for d in t.devices.iter().filter(|d| d.kind == DeviceKind::Router && !d.crypto.maps.is_empty()) {
+            let rows = self.reverse_routes(d);
+            if !rows.is_empty() {
+                all.insert(d.id, rows);
+            }
+        }
+        crate::redist::set_session_routes(all);
+    }
+
     /// The routes `reverse-route` gives a router while its sessions are up: for each remote-access
     /// client of a dynamic map entry with `reverse-route`, a host route to the client's address;
     /// for each established site-to-site association of a crypto map entry with `reverse-route`,

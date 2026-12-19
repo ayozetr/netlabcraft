@@ -256,3 +256,47 @@ fn a_protected_tunnel_can_start_from_a_loopback_address() {
         assert!(sa.contains("Peer 10.255.0.1 (local 10.255.0.2)"), "{sa}");
     }
 }
+
+#[test]
+fn a_tunnel_source_can_be_a_loopbacks_name() {
+    for v2 in [false, true] {
+        let (mut lab, r1, r2, a) = variant(v2, false, true, false);
+        for r in [r1, r2] {
+            lab.run(r, "conf t\ninterface tunnel 0\ntunnel source Loopback0\nend");
+        }
+        let cfg = lab.run(r1, "show running-config");
+        assert!(cfg.contains(" tunnel source Loopback0\n"), "{cfg}");
+        assert!(ping_settled(&mut lab, a, "192.168.2.10").contains("4 answered"), "v2={v2}");
+        let sa = lab.run(r1, "show crypto ipsec sa");
+        assert!(sa.contains("Peer 10.255.0.2 (local 10.255.0.1)"), "{sa}");
+        lab.run(r1, "conf t\ninterface tunnel 0");
+        assert!(lab.try_run(r1, "tunnel source Loopback7").contains("has no interface Loopback7"));
+        assert!(lab.try_run(r1, "tunnel source Tunnel1").contains("cannot start from another tunnel"));
+    }
+}
+
+#[test]
+fn protected_tunnels_from_one_source_need_shared_and_then_share_one_sa_database() {
+    let (mut lab, r1, _r2, a) = sites(false, None, None, false);
+    lab.run(r1, "conf t\ninterface tunnel 1\nip address 10.0.1.1 255.255.255.252\ntunnel source 203.0.113.1\ntunnel destination 198.51.100.77");
+    // A second protected tunnel from the same source is refused unless both say `shared`.
+    let refused = lab.try_run(r1, "tunnel protection ipsec profile PROT");
+    assert!(refused.contains("give `shared`") && refused.contains("Tunnel0"), "{refused}");
+    let refused = lab.try_run(r1, "tunnel protection ipsec profile PROT shared");
+    assert!(refused.contains("Tunnel0 is already protected"), "{refused}");
+    lab.run(r1, "exit\ninterface tunnel 0\ntunnel protection ipsec profile PROT shared\nexit\ninterface tunnel 1\ntunnel protection ipsec profile PROT shared\nend");
+    let cfg = lab.run(r1, "show running-config");
+    assert_eq!(cfg.matches(" tunnel protection ipsec profile PROT shared\n").count(), 2, "{cfg}");
+    let shown = lab.run(r1, "show crypto ipsec profile");
+    assert!(shown.contains("Tunnel0 (shared)") && shown.contains("Tunnel1 (shared)"), "{shown}");
+    assert!(ping_settled(&mut lab, a, "192.168.2.10").contains("4 answered"));
+    let sa = lab.run(r1, "show crypto ipsec sa");
+    assert!(sa.contains("Tunnel protection on Tunnel0 (shared SA database): IPsec profile PROT"), "{sa}");
+    // An unshared tunnel cannot join them, either way round.
+    lab.run(r1, "conf t\ninterface tunnel 1\nno tunnel protection ipsec profile\ntunnel source 198.51.100.1\ntunnel source 203.0.113.1");
+    let refused = lab.try_run(r1, "tunnel protection ipsec profile PROT");
+    assert!(refused.contains("give `shared`"), "{refused}");
+    lab.run(r1, "tunnel protection ipsec profile PROT shared\nexit\ninterface tunnel 0");
+    let refused = lab.try_run(r1, "tunnel protection ipsec profile PROT");
+    assert!(refused.contains("Tunnel1 is already protected"), "{refused}");
+}

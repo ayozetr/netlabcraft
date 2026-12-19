@@ -127,6 +127,10 @@ pub enum Mode {
     CryptoMap(String, u32),
     /// `R1(ipsec-profile)#`: the profile's name.
     IpsecProfile(String),
+    /// `R1(conf-isa-prof)#`: the ISAKMP profile's name.
+    IsakmpProfile(String),
+    /// `R1(config-keyring)#`: the keyring's name.
+    Keyring(String),
     /// `R1(config-isakmp-group)#`: the remote-access client group's name.
     ClientGroup(String),
     /// `R1(config-bba-group)#`: the PPPoE group's name.
@@ -225,6 +229,8 @@ impl Mode {
             Mode::Transform(_) => Modes::TRANSFORM,
             Mode::CryptoMap(..) => Modes::CRYPTO_MAP,
             Mode::IpsecProfile(_) => Modes::IPSEC_PROFILE,
+            Mode::IsakmpProfile(_) => Modes::ISAKMP_PROFILE,
+            Mode::Keyring(_) => Modes::KEYRING,
             Mode::ClientGroup(_) => Modes::CLIENT_GROUP,
             Mode::BbaGroup(_) => Modes::BBA_GROUP,
             Mode::VirtualTemplate(_) => Modes::VTEMPLATE,
@@ -861,6 +867,8 @@ pub fn prompt(t: &Topology, dev: DeviceId, cli: &Cli) -> String {
         Mode::Transform(_) => format!("{n}(cfg-crypto-trans)#"),
         Mode::CryptoMap(..) => format!("{n}(config-crypto-map)#"),
         Mode::IpsecProfile(_) => format!("{n}(ipsec-profile)#"),
+        Mode::IsakmpProfile(_) => format!("{n}(conf-isa-prof)#"),
+        Mode::Keyring(_) => format!("{n}(config-keyring)#"),
         Mode::ClientGroup(_) => format!("{n}(config-isakmp-group)#"),
         Mode::BbaGroup(_) => format!("{n}(config-bba-group)#"),
         Mode::VirtualTemplate(_) | Mode::Dialer(_) => format!("{n}(config-if)#"),
@@ -1383,6 +1391,8 @@ fn dispatch_line(t: &mut Topology, sim: &mut Sim, dev: DeviceId, cli: &mut Cli, 
                 | Mode::Transform(_)
                 | Mode::CryptoMap(..)
                 | Mode::IpsecProfile(_)
+                | Mode::IsakmpProfile(_)
+                | Mode::Keyring(_)
                 | Mode::ClientGroup(_)
                 | Mode::BbaGroup(_)
                 | Mode::VirtualTemplate(_)
@@ -1497,6 +1507,8 @@ fn dispatch_line(t: &mut Topology, sim: &mut Sim, dev: DeviceId, cli: &mut Cli, 
                 | Mode::Transform(_)
                 | Mode::CryptoMap(..)
                 | Mode::IpsecProfile(_)
+                | Mode::IsakmpProfile(_)
+                | Mode::Keyring(_)
                 | Mode::ClientGroup(_)
                 | Mode::BbaGroup(_)
                 | Mode::VirtualTemplate(_)
@@ -2791,8 +2803,22 @@ fn dispatch_line(t: &mut Topology, sim: &mut Sim, dev: DeviceId, cli: &mut Cli, 
         | Id::IpsecProfile
         | Id::NoIpsecProfile
         | Id::TunnelProtection
+        | Id::TunnelProtectionShared
         | Id::NoTunnelProtection
         | Id::ShowCryptoIpsecProfile
+        | Id::CryptoKeyring
+        | Id::NoCryptoKeyring
+        | Id::KeyringKey
+        | Id::NoKeyringKey
+        | Id::IsakmpProfileEnter
+        | Id::NoIsakmpProfile
+        | Id::IsakmpProfileKeyring
+        | Id::NoIsakmpProfileKeyring
+        | Id::IsakmpProfileMatch
+        | Id::NoIsakmpProfileMatch
+        | Id::CryptoSetIsakmpProfile
+        | Id::NoCryptoSetIsakmpProfile
+        | Id::ShowCryptoIsakmpProfile
         | Id::ShowCryptoIsakmpPolicy
         | Id::ShowCryptoMap
         | Id::ShowCryptoSession
