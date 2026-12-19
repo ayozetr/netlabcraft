@@ -2,7 +2,7 @@
 
 **Stage: pre-alpha** · every alpha and beta gate is met, packages are built by `release.yml` (not code-signed yet); the owner decides when the stage label changes
 
-> **Last reviewed:** 2026-12-19 · **Last updated:** 2026-12-19 · **Change:** minor (`tunnel protection ipsec profile NAME shared`) · **Target:** Cisco Packet Tracer 9.0 (as used in CCNA courses)
+> **Last reviewed:** 2026-12-19 · **Last updated:** 2026-12-19 · **Change:** minor (IKEv1 keyrings and ISAKMP profiles; transport mode falls back to tunnel mode) · **Target:** Cisco Packet Tracer 9.0 (as used in CCNA courses)
 
 NetLabCraft aims at Cisco Packet Tracer parity for teaching and lab work, and at being better
 in places: real frames you can open in any packet analyser, an open lab format, agent control
@@ -61,6 +61,7 @@ in places: real frames you can open in any packet analyser, an open lab format, 
 
 ## Progress log
 
+- **2026-12-19 — ISAKMP profiles and the transport mode fall back.** `crypto keyring` and `crypto isakmp profile` with `set isakmp-profile` give an IKEv1 peer its own key and an identity to match; a transform set in `mode transport` falls back to tunnel mode when its access list protects more than traffic between the two routers.
 - **2026-12-19 — Shared IPsec tunnel protection.** `tunnel protection ipsec profile NAME shared` lets protected tunnels start from one source address; without it the second one is refused.
 - **2026-12-19 — Loopback names as tunnel sources.** `tunnel source Loopback0` works as well as the loopback's address.
 - **2026-12-18 — `reverse-route` and VRF static NAT.** `reverse-route` in a dynamic map or a site-to-site crypto map entry puts a static route in the routing table while the VPN session is up (the client's pool address, or the networks the entry protects at the far end, through the peer) and takes it away when the session ends. `ip nat inside source static A B vrf NAME` translates one VRF's traffic, and DHCP leases are kept per VRF so two pools of different VRFs may share addresses.

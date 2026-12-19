@@ -3280,6 +3280,27 @@ fn vpn_config(s: &mut String, d: &Device) {
     if !c.keys.is_empty() {
         let _ = writeln!(s, "!");
     }
+    for k in &c.keyrings {
+        let _ = writeln!(s, "crypto keyring {}", k.name);
+        for (a, m, key) in &k.keys {
+            if m.is_broadcast() {
+                let _ = writeln!(s, " pre-shared-key address {a} key {key}");
+            } else {
+                let _ = writeln!(s, " pre-shared-key address {a} {m} key {key}");
+            }
+        }
+        let _ = writeln!(s, "!");
+    }
+    for p in &c.isakmp_profiles {
+        let _ = writeln!(s, "crypto isakmp profile {}", p.name);
+        if let Some(k) = &p.keyring {
+            let _ = writeln!(s, " keyring {k}");
+        }
+        for (a, m) in &p.remote {
+            let _ = writeln!(s, " match identity address {a} {m}");
+        }
+        let _ = writeln!(s, "!");
+    }
     for t in &c.transform_sets {
         let _ = writeln!(s, "crypto ipsec transform-set {} {}", t.name, t.transforms.join(" "));
         if t.transport {
@@ -3302,6 +3323,9 @@ fn vpn_config(s: &mut String, d: &Device) {
         }
         if let Some(v) = &p.ikev2_profile {
             let _ = writeln!(s, " set ikev2-profile {v}");
+        }
+        if let Some(v) = &p.isakmp_profile {
+            let _ = writeln!(s, " set isakmp-profile {v}");
         }
         if let Some(n) = p.lifetime.seconds {
             let _ = writeln!(s, " set security-association lifetime seconds {n}");
@@ -3340,6 +3364,9 @@ fn vpn_config(s: &mut String, d: &Device) {
         }
         if let Some(p) = &e.ikev2_profile {
             let _ = writeln!(s, " set ikev2-profile {p}");
+        }
+        if let Some(p) = &e.isakmp_profile {
+            let _ = writeln!(s, " set isakmp-profile {p}");
         }
         if let Some(n) = e.lifetime.seconds {
             let _ = writeln!(s, " set security-association lifetime seconds {n}");
@@ -3771,6 +3798,34 @@ pub fn ipsec_profiles(d: &Device) -> String {
     s.trim_end().to_string()
 }
 
+/// `show crypto isakmp profile`.
+pub fn isakmp_profiles(d: &Device) -> String {
+    let c = &d.crypto;
+    if c.isakmp_profiles.is_empty() {
+        return "No ISAKMP profiles configured".into();
+    }
+    let mut s = String::new();
+    for p in &c.isakmp_profiles {
+        let _ = writeln!(s, "ISAKMP profile {}", p.name);
+        let ring = p.keyring.as_deref().map_or("none".to_string(), |k| match c.keyring(k) {
+            Some(r) => format!("{k} ({} key{})", r.keys.len(), if r.keys.len() == 1 { "" } else { "s" }),
+            None => format!("{k} (missing)"),
+        });
+        let _ = writeln!(s, "  Keyring: {ring}");
+        let ids: Vec<String> = p.remote.iter().map(|(a, m)| format!("{a} {m}")).collect();
+        let _ = writeln!(s, "  Matches identity: {}", if ids.is_empty() { "nothing (no `match identity`)".to_string() } else { ids.join(", ") });
+        let users: Vec<String> = c
+            .maps
+            .iter()
+            .filter(|e| e.isakmp_profile.as_deref() == Some(p.name.as_str()))
+            .map(|e| format!("crypto map {} {}", e.map, e.seq))
+            .chain(c.profiles.iter().filter(|x| x.isakmp_profile.as_deref() == Some(p.name.as_str())).map(|x| format!("IPsec profile {}", x.name)))
+            .collect();
+        let _ = writeln!(s, "  Used by: {}", if users.is_empty() { "nothing".to_string() } else { users.join(", ") });
+    }
+    s.trim_end().to_string()
+}
+
 /// `show crypto map`.
 pub fn crypto_maps(d: &Device) -> String {
     let c = &d.crypto;
@@ -3794,11 +3849,20 @@ pub fn crypto_maps(d: &Device) -> String {
         }
         let _ = writeln!(s, "Crypto map {} entry {} (IPsec with IKE)", e.map, e.seq);
         let _ = writeln!(s, "  Peer: {}", e.peer.map_or("not set".to_string(), |p| p.to_string()));
+        if let Some(p) = &e.isakmp_profile {
+            let _ = writeln!(s, "  ISAKMP profile: {p}");
+        }
         let ts = e.transform_set.as_deref().map_or("not set".to_string(), |n| match c.transform_set(n) {
             Some(t) => format!("{n} ({}{})", t.transforms.join(" "), if t.transport { ", transport mode" } else { "" }),
             None => format!("{n} (missing)"),
         });
         let _ = writeln!(s, "  Transform set: {ts}");
+        if netlabcraft_sim::vpn::set_says_transport(d, e) && !netlabcraft_sim::vpn::entry_transport(d, e) {
+            let _ = writeln!(
+                s,
+                "  Mode: the set says transport, but the access list protects more than traffic between the peers, so it falls back to tunnel mode"
+            );
+        }
         let _ = writeln!(s, "  Protects traffic matching: {}", e.acl.as_deref().unwrap_or("nothing (no `match address`)"));
         let _ = writeln!(s, "  PFS: {}", e.pfs.map_or("off".to_string(), |g| format!("group{g}")));
         if e.reverse_route {
