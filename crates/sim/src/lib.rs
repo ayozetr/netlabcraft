@@ -1441,6 +1441,8 @@ pub struct Sim {
     eigrp: Option<eigrp::EigrpState>,
     /// EIGRP neighbours no longer heard, kept until their hold time runs out.
     eigrp_held: Vec<eigrp::Held>,
+    /// CDP entries by (receiving device, port): what each port last heard and until when (µs) it keeps it.
+    cdp_seen: BTreeMap<(DeviceId, usize), cdp::Seen>,
     /// The last EIGRP sequence number each router used.
     eigrp_seqs: BTreeMap<DeviceId, u32>,
     /// BGP: sessions, paths and the messages they carried.

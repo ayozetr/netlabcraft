@@ -2847,9 +2847,14 @@ pub fn cdp_neighbors(t: &Topology, sim: &Sim, d: &Device, detail: bool) -> Strin
     if d.cdp_off {
         return "Neighbour discovery is off on this device.".into();
     }
-    let list = netlabcraft_sim::cdp::neighbors(t, d);
+    // What advertises now, then what went silent but is still within its hold time.
+    let mut list: Vec<(netlabcraft_sim::cdp::Neighbor, Option<u64>)> = netlabcraft_sim::cdp::neighbors(t, d).into_iter().map(|n| (n, None)).collect();
+    list.extend(sim.cdp_silent(t, d).into_iter().map(|(n, left)| (n, Some(left))));
     // Time left before an entry would expire, counting down between advertisements.
-    let hold = |name: &str| {
+    let hold = |name: &str, silent: Option<u64>| {
+        if let Some(left) = silent {
+            return left;
+        }
         let sender = t.devices.iter().find(|x| x.name == name);
         let (every, ttl) = sender.map_or((60, 180), |x| (cdp_timer(x), cdp_hold(x)));
         ttl.saturating_sub(sim.now_us() / 1_000_000 % every.max(1))
@@ -2857,16 +2862,16 @@ pub fn cdp_neighbors(t: &Topology, sim: &Sim, d: &Device, detail: bool) -> Strin
     let kind = |k: DeviceKind| if k == DeviceKind::Router { "router" } else { "switch" };
     let mut s = String::new();
     if detail {
-        for n in &list {
+        for (n, silent) in &list {
             let _ = writeln!(s, "Neighbour {} ({}, {})", n.name, kind(n.kind), n.platform);
             let _ = writeln!(s, "  Seen on   {}, its port {}", n.local, n.remote);
             let _ = writeln!(s, "  Address   {}", n.address.map_or("none".to_string(), |a| a.addr.to_string()));
             let _ = writeln!(s, "  Software  NetLabCraft {}", env!("CARGO_PKG_VERSION"));
-            let _ = writeln!(s, "  Expires   in {} s\n", hold(&n.name));
+            let _ = writeln!(s, "  Expires   in {} s\n", hold(&n.name, *silent));
         }
     } else {
         let _ = writeln!(s, "{:<14} {:<14} {:<7} {:<9} {:<9} Expires", "Neighbour", "Platform", "Type", "Here", "There");
-        for n in &list {
+        for (n, silent) in &list {
             let _ = writeln!(
                 s,
                 "{:<14} {:<14} {:<7} {:<9} {:<9} {} s",
@@ -2875,7 +2880,7 @@ pub fn cdp_neighbors(t: &Topology, sim: &Sim, d: &Device, detail: bool) -> Strin
                 kind(n.kind),
                 ifname::short(&n.local),
                 ifname::short(&n.remote),
-                hold(&n.name)
+                hold(&n.name, *silent)
             );
         }
     }
