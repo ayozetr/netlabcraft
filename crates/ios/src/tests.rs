@@ -61,6 +61,7 @@ mod ospf_lsdb_copies;
 mod ospf_nssa_bits;
 mod pbr;
 mod pim;
+mod pim_bsr;
 mod pim_more;
 mod ping_dialogs;
 mod pki;

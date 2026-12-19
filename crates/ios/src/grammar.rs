@@ -1673,6 +1673,17 @@ pub enum Id {
     ShowRpf,
     ShowAuthSessions,
     ShowAuthSessionsInterface,
+    McRpAddressOverride,
+    McBsrCandidate,
+    NoMcBsrCandidate,
+    McRpCandidate,
+    NoMcRpCandidate,
+    McSsmDefault,
+    McSsmRange,
+    NoMcSsm,
+    McSptThreshold,
+    NoMcSptThreshold,
+    ShowPimBsr,
 }
 
 use Tok::{Arg, K, Rest};
@@ -8525,6 +8536,94 @@ pub static SPECS: &[Spec] = &[
         Modes::BOTH,
         [K("show"), K("ip"), K("rpf"), Arg("A.B.C.D")],
         "The interface and neighbour multicast from an address has to come in by"
+    ),
+    spec!(
+        McRpAddressOverride,
+        Modes::CONFIG,
+        Modes::BOTH,
+        [K("ip"), K("pim"), K("rp-address"), Arg("A.B.C.D"), K("override")],
+        "The rendezvous point for every group, even when the bootstrap router announces another"
+    ),
+    spec!(
+        McRpAddressOverride,
+        Modes::CONFIG,
+        Modes::BOTH,
+        [K("ip"), K("pim"), K("rp-address"), Arg("A.B.C.D"), Arg("ACL"), K("override")],
+        "The rendezvous point for the groups a standard access list permits, even when the bootstrap router announces another"
+    ),
+    spec!(
+        McBsrCandidate,
+        Modes::CONFIG,
+        Modes::BOTH,
+        [K("ip"), K("pim"), K("bsr-candidate"), Rest("<interface> [<0-32> [<0-255>]]")],
+        "Stand for bootstrap router with the address of an interface, a hash mask length and a priority (the higher wins)"
+    ),
+    spec!(NoMcBsrCandidate, Modes::CONFIG, Modes::BOTH, [K("no"), K("ip"), K("pim"), K("bsr-candidate")], "No longer stand for bootstrap router"),
+    spec!(
+        NoMcBsrCandidate,
+        Modes::CONFIG,
+        Modes::BOTH,
+        [K("no"), K("ip"), K("pim"), K("bsr-candidate"), Rest("<interface>")],
+        "No longer stand for bootstrap router"
+    ),
+    spec!(
+        McRpCandidate,
+        Modes::CONFIG,
+        Modes::BOTH,
+        [K("ip"), K("pim"), K("rp-candidate"), Rest("<interface> [group-list ACL] [priority <0-255>]")],
+        "Offer the address of an interface to the bootstrap router as a rendezvous point (the lower priority wins)"
+    ),
+    spec!(NoMcRpCandidate, Modes::CONFIG, Modes::BOTH, [K("no"), K("ip"), K("pim"), K("rp-candidate")], "Stop offering a rendezvous point"),
+    spec!(
+        NoMcRpCandidate,
+        Modes::CONFIG,
+        Modes::BOTH,
+        [K("no"), K("ip"), K("pim"), K("rp-candidate"), Rest("<interface>")],
+        "Stop offering a rendezvous point"
+    ),
+    spec!(
+        McSsmDefault,
+        Modes::CONFIG,
+        Modes::BOTH,
+        [K("ip"), K("pim"), K("ssm"), K("default")],
+        "Source-specific multicast for 232.0.0.0/8: no rendezvous point, trees towards the source only"
+    ),
+    spec!(
+        McSsmRange,
+        Modes::CONFIG,
+        Modes::BOTH,
+        [K("ip"), K("pim"), K("ssm"), K("range"), Arg("ACL")],
+        "Source-specific multicast for the groups a standard access list permits"
+    ),
+    spec!(NoMcSsm, Modes::CONFIG, Modes::BOTH, [K("no"), K("ip"), K("pim"), K("ssm")], "No source-specific range"),
+    spec!(NoMcSsm, Modes::CONFIG, Modes::BOTH, [K("no"), K("ip"), K("pim"), K("ssm"), Rest("[default|range ACL]")], "No source-specific range"),
+    spec!(
+        McSptThreshold,
+        Modes::CONFIG,
+        Modes::BOTH,
+        [K("ip"), K("pim"), K("spt-threshold"), K("infinity")],
+        "Last-hop routers stay on the shared tree (kept: the simulator switches at the first packet)"
+    ),
+    spec!(
+        McSptThreshold,
+        Modes::CONFIG,
+        Modes::BOTH,
+        [K("ip"), K("pim"), K("spt-threshold"), K("infinity"), K("group-list"), Arg("ACL")],
+        "Last-hop routers stay on the shared tree for the groups a list permits (kept: the simulator switches at the first packet)"
+    ),
+    spec!(
+        NoMcSptThreshold,
+        Modes::CONFIG,
+        Modes::BOTH,
+        [K("no"), K("ip"), K("pim"), K("spt-threshold")],
+        "Switch to the shortest-path tree at the first packet"
+    ),
+    spec!(
+        ShowPimBsr,
+        EXECS,
+        Modes::BOTH,
+        [K("show"), K("ip"), K("pim"), K("bsr-router")],
+        "The bootstrap router and the rendezvous points it announces"
     ),
 ];
 
